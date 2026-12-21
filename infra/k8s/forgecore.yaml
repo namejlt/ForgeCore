@@ -78,3 +78,34 @@ spec:
       ports: [{ protocol: TCP, port: 5432 }]
     - to: [{ podSelector: { matchLabels: { app: temporal-frontend } } }]
       ports: [{ protocol: TCP, port: 7233 }]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: forgecore-runner-manager
+  namespace: forgecore
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: forgecore-runner-manager
+  namespace: forgecore
+subjects:
+  - kind: ServiceAccount
+    name: forgecore-control
+    namespace: forgecore
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: forgecore-runner-manager

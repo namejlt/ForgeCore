@@ -1,5 +1,6 @@
 package com.forgecore.app.common;
 import com.forgecore.domain.DomainValidationException;
+import com.forgecore.app.security.IdempotencyConflictException;
 import java.util.Map;
 import org.springframework.http.*;
 import org.springframework.security.access.AccessDeniedException;
@@ -12,6 +13,8 @@ public class DomainValidationExceptionHandler {
   public ResponseEntity<Map<String,Object>> domain(DomainValidationException ex) { return problem(HttpStatus.UNPROCESSABLE_ENTITY, "SCHEMA_VALIDATION_FAILED", ex.getMessage()); }
   @ExceptionHandler(IllegalArgumentException.class)
   public ResponseEntity<Map<String,Object>> illegal(IllegalArgumentException ex) { return problem(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", ex.getMessage()); }
+  @ExceptionHandler(IdempotencyConflictException.class)
+  public ResponseEntity<Map<String,Object>> idempotency(IdempotencyConflictException ex) { return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT", ex.getMessage()); }
   @ExceptionHandler(BadCredentialsException.class)
   public ResponseEntity<Map<String,Object>> unauthorized(BadCredentialsException ex) { return problem(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", ex.getMessage()); }
   @ExceptionHandler(AccessDeniedException.class)

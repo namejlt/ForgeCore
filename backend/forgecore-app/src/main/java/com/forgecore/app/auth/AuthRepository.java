@@ -7,5 +7,5 @@ public interface AuthRepository {
   Optional<LoginUser> findUser(UUID organizationId, UUID userId);
   void saveRefreshToken(UUID organizationId, UUID userId, UUID tokenId, String tokenHash, Instant expiresAt);
   Optional<RefreshTokenRecord> findRefreshToken(UUID organizationId, String tokenHash);
-  void revokeRefreshToken(UUID organizationId, UUID tokenId, Instant revokedAt);
+  boolean revokeRefreshToken(UUID organizationId, UUID tokenId, Instant revokedAt);
 }

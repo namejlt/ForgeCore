@@ -14,7 +14,7 @@ public class TenantDatabase {
   public <T> T inTenant(UUID organizationId, Function<JdbcTemplate,T> action) {
     if (organizationId == null) throw new IllegalArgumentException("organizationId is required");
     return transactions.execute(status -> {
-      jdbc.execute("SELECT set_config('forgecore.org_id', '" + organizationId + "', true)");
+      jdbc.queryForObject("SELECT set_config('forgecore.org_id', ?, true)", String.class, organizationId.toString());
       return action.apply(jdbc);
     });
   }

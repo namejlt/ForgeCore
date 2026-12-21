@@ -30,6 +30,39 @@ forgecore:
   temporal:
     target: ${TEMPORAL_TARGET:127.0.0.1:7233}
     namespace: ${TEMPORAL_NAMESPACE:forgecore}
+    task-queue: ${TEMPORAL_TASK_QUEUE:forgecore-sop}
+    client-enabled: ${FORGECORE_TEMPORAL_CLIENT_ENABLED:false}
+    worker-enabled: ${FORGECORE_TEMPORAL_WORKER_ENABLED:false}
+  outbox:
+    enabled: ${FORGECORE_OUTBOX_ENABLED:false}
+    batch-size: 20
+    lease-seconds: 60
+    poll-ms: 1000
+  executor:
+    mode: ${FORGECORE_EXECUTOR_MODE:local}
+    codex-binary: ${FORGECORE_CODEX_BINARY:codex}
+    workspace-root: ${FORGECORE_WORKSPACE_ROOT:./.forgecore-data/workspaces}
+    k8s:
+      namespace: ${FORGECORE_K8S_NAMESPACE:forgecore}
+      api-server: ${FORGECORE_K8S_API_SERVER:https://kubernetes.default.svc}
+      token-file: ${FORGECORE_K8S_TOKEN_FILE:/var/run/secrets/kubernetes.io/serviceaccount/token}
+      ca-file: ${FORGECORE_K8S_CA_FILE:/var/run/secrets/kubernetes.io/serviceaccount/ca.crt}
+      runner-image: ${FORGECORE_RUNNER_IMAGE:}
+      secret-name: ${FORGECORE_RUNNER_SECRET_NAME:}
+      poll-ms: 2000
+  object-storage:
+    type: ${FORGECORE_OBJECT_STORAGE_TYPE:filesystem}
+    filesystem-root: ${FORGECORE_ARTIFACT_ROOT:./.forgecore-data/artifacts}
+    endpoint: ${FORGECORE_S3_ENDPOINT:http://localhost:9000}
+    bucket: ${FORGECORE_S3_BUCKET:forgecore-artifacts}
+    access-key: ${FORGECORE_S3_ACCESS_KEY:}
+    secret-key: ${FORGECORE_S3_SECRET_KEY:}
+  integrations:
+    gitlab:
+      instance-url: ${GITLAB_INSTANCE_URL:}
+      webhook-secret-ref: ${GITLAB_WEBHOOK_SECRET_REF:}
+    release:
+      enabled: ${FORGECORE_RELEASE_ADAPTER_ENABLED:false}
   bootstrap:
     org-code: ${FORGECORE_BOOTSTRAP_ORG_CODE:}
     org-name: ${FORGECORE_BOOTSTRAP_ORG_NAME:ForgeCore}

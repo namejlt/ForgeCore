@@ -4,6 +4,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 const auth = useAuthStore(); const route = useRoute(); const router = useRouter()
 const showShell = computed(() => route.path !== '/login' && auth.authenticated)
+const nav = [
+  ['/dashboard','工作台'],['/projects','项目'],['/requirements','需求'],['/artifacts','产物'],
+  ['/agents','Agent'],['/workflows','SOP 编排'],['/runs','运行'],['/approvals','审批'],
+  ['/quality','质量'],['/reviews','评审'],['/delivery','交付'],['/knowledge','知识库'],['/audit','审计与分析'],
+]
 async function logout() { await auth.logout(); await router.push('/login') }
 </script>
 <template>
@@ -11,10 +16,7 @@ async function logout() { await auth.logout(); await router.push('/login') }
     <a-layout-sider theme="dark" width="220">
       <div class="brand">ForgeCore</div>
       <a-menu theme="dark" mode="inline" :selected-keys="[route.path]">
-        <a-menu-item key="/dashboard"><router-link to="/dashboard">工作台</router-link></a-menu-item>
-        <a-menu-item key="/projects"><router-link to="/projects">项目</router-link></a-menu-item>
-        <a-menu-item key="/runs"><router-link to="/runs">运行</router-link></a-menu-item>
-        <a-menu-item key="/approvals"><router-link to="/approvals">审批</router-link></a-menu-item>
+        <a-menu-item v-for="item in nav" :key="item[0]"><router-link :to="item[0]">{{ item[1] }}</router-link></a-menu-item>
       </a-menu>
     </a-layout-sider>
     <a-layout>

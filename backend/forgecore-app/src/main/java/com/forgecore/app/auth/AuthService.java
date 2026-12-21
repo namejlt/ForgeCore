@@ -33,7 +33,7 @@ public class AuthService {
     repository.saveRefreshToken(user.organizationId(), user.userId(), id, sha256(raw), expires);
     return new TokenPair(jwt.issueAccessToken(user), user.organizationId() + "." + raw, Instant.now().plus(15, ChronoUnit.MINUTES), expires, new UserView(user.userId(), user.organizationId(), user.username(), user.displayName(), user.roles()));
   }
-  private static UUID orgIdFromCookie(String cookie) { return UUID.fromString(cookie.substring(0, cookie.indexOf('.'))); }
+  private static UUID orgIdFromCookie(String cookie) { int dot = cookie.indexOf('.'); if (dot <= 0) throw new BadCredentialsException("Invalid refresh token"); try { return UUID.fromString(cookie.substring(0, dot)); } catch (IllegalArgumentException ex) { throw new BadCredentialsException("Invalid refresh token"); } }
   private static String tokenFromCookie(String cookie) { int dot = cookie.indexOf('.'); if (dot <= 0) throw new BadCredentialsException("Invalid refresh token"); return cookie.substring(dot + 1); }
   private static String sha256(String value) { try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))); } catch (Exception ex) { throw new IllegalStateException(ex); } }
 }

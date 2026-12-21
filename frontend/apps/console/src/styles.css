@@ -12,3 +12,15 @@ html, body, #app { height: 100%; margin: 0; font-family: Inter, "Microsoft YaHei
 
 .page-title-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
 .page-title-row .page-title { margin-bottom: 0; }
+
+.native-select { width: 100%; height: 32px; padding: 0 8px; border: 1px solid #d9d9d9; border-radius: 6px; background: white; }
+.native-textarea { width: 100%; padding: 8px; border: 1px solid #d9d9d9; border-radius: 6px; box-sizing: border-box; }
+.search-bar { display: flex; gap: 8px; align-items: center; }
+.search-bar .native-select { max-width: 240px; }
+.hit-card { padding: 12px; margin-top: 12px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fafafa; }
+
+.search-bar .ant-input { flex: 1; }
+.code-preview { margin: 0; padding: 14px; background: #0f172a; color: #e2e8f0; border-radius: 8px; max-height: 460px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+.hit-card p { white-space: pre-wrap; }
+.node-editor .muted { margin: 8px 0 0; }
+@media (max-width: 960px) { .designer-layout { grid-template-columns: 1fr; } .flow-canvas { height: 360px; } }

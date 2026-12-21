@@ -26,6 +26,6 @@ class AuthServiceTest {
     public Optional<LoginUser> findUser(UUID organizationId, UUID userId) { return findLoginUser(organizationId, "admin"); }
     public void saveRefreshToken(UUID organizationId, UUID userId, UUID tokenId, String tokenHash, Instant expiresAt) { refresh.add(new RefreshTokenRecord(tokenId, org, user, tokenHash, expiresAt, null)); }
     public Optional<RefreshTokenRecord> findRefreshToken(UUID organizationId, String tokenHash) { return refresh.stream().filter(r -> r.tokenHash().equals(tokenHash) && r.revokedAt() == null).findFirst(); }
-    public void revokeRefreshToken(UUID organizationId, UUID tokenId, Instant revokedAt) { revoked.add(tokenId); for (int i = 0; i < refresh.size(); i++) { var r = refresh.get(i); if (r.id().equals(tokenId)) refresh.set(i, new RefreshTokenRecord(r.id(), r.organizationId(), r.userId(), r.tokenHash(), r.expiresAt(), revokedAt)); } }
+    public boolean revokeRefreshToken(UUID organizationId, UUID tokenId, Instant revokedAt) { revoked.add(tokenId); for (int i = 0; i < refresh.size(); i++) { var r = refresh.get(i); if (r.id().equals(tokenId)) refresh.set(i, new RefreshTokenRecord(r.id(), r.organizationId(), r.userId(), r.tokenHash(), r.expiresAt(), revokedAt)); } return true; }
   }
 }

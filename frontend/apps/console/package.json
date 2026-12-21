@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
-    "generate:api": "openapi-typescript ../../../docs/reference/api/openapi.v1.0.0.baseline.yaml -o src/api/schema.d.ts"
+    "generate:api": "openapi-typescript ../../../docs/reference/api/openapi.v1.4.0.json -o src/api/schema.d.ts"
   },
   "dependencies": {
     "@tanstack/vue-query": "5.108.9",

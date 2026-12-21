@@ -1,11 +1,22 @@
 # Kubernetes 部署说明
 
-`forgecore.yaml` 是 Phase 0/1 的控制面最小基线：两个 API 副本、无 Token 的 ServiceAccount、配置分离、只读根文件系统、健康检查与默认拒绝的 NetworkPolicy。
+`forgecore.yaml` 提供控制面部署基线：API 副本、只读根文件系统、健康检查、默认拒绝 NetworkPolicy 与最小 RBAC。
 
-生产前还需由平台管理员补充：
+## 前置条件
 
-- `forgecore-db` Secret（由外部 Secret Manager/CSI 注入，不提交明文）。
-- Temporal、PostgreSQL 与 API 的实际 Service 标签和 Namespace。
-- Ingress/WAF、TLS、镜像签名校验、Agent/Test Job 专用 Node Pool 与 ResourceQuota。
-- 独立 `forgecore-cli-runner` Job 模板、工作区 PVC/emptyDir、Secret Volume、出口代理和 TTL 清理。
-- 现有 GitLab/DevOps 发布系统的签名回调地址。
+- PostgreSQL 16 且安装 `vector` 扩展（V004 pgvector），应用运行账号必须非表 Owner、非 SUPERUSER、非 BYPASSRLS，并开启 `row_security=on`。
+- Temporal 集群及其 Namespace/Task Queue；API 通过 `TEMPORAL_TARGET`、`TEMPORAL_NAMESPACE`、`TEMPORAL_TASK_QUEUE` 连接。
+- `forgecore-db`、模型/仓库/发布 Secret 通过外部 Secret Manager 或 CSI 注入，不提交明文。
+- 镜像仓库中的 API 镜像与 `forgecore-cli-runner` 镜像；Runner 需要单独的 ServiceAccount 和 Job 模板审批。
+- Ingress/WAF、TLS、镜像签名校验、Agent/Test Job Node Pool 与 ResourceQuota。
+
+## 运行开关
+
+在 `forgecore-config` 中按环境启用：
+
+- `FORGECORE_TEMPORAL_CLIENT_ENABLED=true`
+- `FORGECORE_TEMPORAL_WORKER_ENABLED=true`（或拆分为独立 Worker Deployment）
+- `FORGECORE_OUTBOX_ENABLED=true`
+- `FORGECORE_EXECUTOR_MODE=k8s` 且设置 `FORGECORE_RUNNER_IMAGE`、`FORGECORE_K8S_NAMESPACE`
+
+控制面需要访问 Kubernetes API 创建/查询 Runner Job 与读取 Pod 日志，并按集群 CNI 放通 API Server 网络出口。生产建议把 Outbox/Temporal Worker 与 API 拆分为独立 Deployment，并仅给 Worker 授予 Job 权限。
