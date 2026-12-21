@@ -7,7 +7,7 @@
 
 | 范围 | 实现 |
 |---|---|
-| 身份与组织 | 本地 Argon2id、RS256 Access JWT、Refresh Cookie 原子轮换/撤销、管理员 Bootstrap；组织/部门/用户/角色/权限、用户禁用即撤销 Refresh Token、项目成员与项目角色 |
+| 身份与组织 | 本地 Argon2id、RS256 Access JWT、Refresh Cookie 原子轮换/撤销、账号失败锁定、管理员 Bootstrap；组织/部门/用户/角色/权限、用户禁用即撤销 Refresh Token、项目成员与项目角色 |
 | 项目与仓库 | 项目创建/详情/编辑/暂停/激活/归档、技术栈/构建配置/开发规范、默认质量规则；多 GitLab 仓库绑定、连通性检查/解绑、仓库凭据引用；部署环境 |
 | 需求与产物 | 五类需求、版本追加、分析运行、AI PRD 结果写入新版本、版本对比、终止、附件对象存储；12 类 Artifact Schema 校验、版本化、预览、对比、签名下载 URL、任务产物查询；通用实体批注 API |
 | Agent 与模型 | Provider/Model/Tool 目录、模型配置健康检查、Agent 版本发布、冒烟评估、输出 JSON Schema 校验、Tool Gateway 授权/白名单/工具定义审计、模型路由与用量记录；Codex CLI Runner |
@@ -31,7 +31,7 @@ set PATH=D:\sys\jdk21\bin;D:\sys\maven\bin;%PATH%
 mvn -s D:\download\forgecore-maven-settings.xml -f backend/pom.xml clean test
 ```
 
-结果：**36 个测试全部通过**（0 failures / 0 errors / 0 skipped）：
+结果：**37 个测试全部通过**（0 failures / 0 errors / 0 skipped）：
 
 - `forgecore-domain`：17 个测试，覆盖审批策略、Artifact/JSON Schema、知识分块、质量门禁、运行状态机、任务 DAG、SOP 图校验。
 - `forgecore-cli-runner`：5 个 Codex JSONL/CLI Runner 测试。

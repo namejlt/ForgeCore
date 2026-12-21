@@ -14,7 +14,7 @@ public class AuthService {
   public TokenPair login(LoginRequest request) {
     UUID orgId = repository.resolveOrganization(request.organizationCode()).orElseThrow(() -> new BadCredentialsException("Invalid credentials"));
     LoginUser user = repository.findLoginUser(orgId, request.username()).orElseThrow(() -> new BadCredentialsException("Invalid credentials"));
-    if (!"active".equals(user.status()) || !passwords.matches(request.password(), user.passwordHash())) throw new BadCredentialsException("Invalid credentials");
+    if (!"active".equals(user.status())) throw new BadCredentialsException("Invalid credentials"); if (repository.isLoginLocked(orgId, user.userId())) throw new BadCredentialsException("Account temporarily locked"); if (!passwords.matches(request.password(), user.passwordHash())) { repository.recordFailedLogin(orgId, user.userId()); throw new BadCredentialsException("Invalid credentials"); } repository.clearFailedLogins(orgId, user.userId());
     return issue(user);
   }
   public TokenPair refresh(String cookieValue) {

@@ -7,7 +7,7 @@
 
 | 模块 | 当前证据 | 状态 |
 |---|---|---|
-| M01 组织、用户与权限 | 本地认证、Refresh 轮换、组织/部门/用户/角色/成员、项目角色校验、禁用撤销 Token；`CoreFlowIntegrationTest` 与 `DatabaseMigrationIntegrationTest` | 核心完成；OIDC 接入为后续边界 |
+| M01 组织、用户与权限 | 本地认证、账号失败锁定、Refresh 轮换、组织/部门/用户/角色/成员、项目角色校验、禁用撤销 Token；`CoreFlowIntegrationTest` 与 `DatabaseMigrationIntegrationTest` | 核心完成；OIDC 接入为后续边界 |
 | M02 项目与仓库 | 项目 CRUD/生命周期/技术规范、多仓库绑定、连通性检查/解绑、环境；CoreFlow 覆盖 | 核心完成；真实 GitLab 连通性需目标环境 |
 | M03 需求与 AI 分析 | 版本化需求、分析运行、PRD 落新版本、版本对比、终止、附件、通用批注、G01 状态联动；CoreFlow 覆盖 | 核心完成；分析质量需真实模型评估 |
 | M04 产品设计与原型 | 结构化页面/原型 Artifact 类型、Schema 校验、对象存储、预览/版本/批注；Artifact 页面与通用 Annotation API | 结构化 Artifact 完成；高级设计编辑器不在首期范围 |
@@ -26,7 +26,7 @@
 
 ## 自动化回归证据
 
-- 后端 clean test：**36 tests，0 failures，0 errors**。
+- 后端 clean test：**37 tests，0 failures，0 errors**。
 - 前端：**4 tests，typecheck pass，production build pass**。
 - 数据库：真实 PostgreSQL 16.16 迁移、RLS、非特权运行账号验证；V004 仅在带 vector 扩展的环境执行。
 - 工作流：Temporal 测试运行时验证审批回退和条件边分支。

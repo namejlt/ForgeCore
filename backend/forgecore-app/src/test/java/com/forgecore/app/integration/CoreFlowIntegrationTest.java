@@ -227,6 +227,10 @@ class CoreFlowIntegrationTest {
       assertThat(document.indexingStatus()).isEqualTo("indexed");
       var hits = knowledge.search(org, projectId, "session token", 5, null, null);
       assertThat(hits.hits()).isNotEmpty();
+      var restrictedDocument = knowledge.register(org, admin, projectId, "Restricted", "manual", null, "restricted token for admins only", Map.of("roles", List.of("ADMIN")), null, Map.of(), "restricted.txt");
+      assertThat(knowledge.search(org, projectId, "restricted token", 5, null, null).hits()).isNotEmpty();
+      assertThat(knowledge.search(org, projectId, "restricted token", 5, null, null, reviewer, false).hits()).isEmpty();
+      knowledge.expire(org, admin, restrictedDocument.id());
       assertThat(knowledge.reindex(org, document.id()).indexingStatus()).isEqualTo("indexed");
       assertThat(knowledge.expire(org, admin, document.id()).indexingStatus()).isEqualTo("expired");
       assertThat(knowledge.search(org, projectId, "session token", 5, null, null).hits()).isEmpty();
