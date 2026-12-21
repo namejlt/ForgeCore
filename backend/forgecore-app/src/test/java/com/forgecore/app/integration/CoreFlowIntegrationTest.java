@@ -6,6 +6,7 @@ import com.forgecore.app.annotation.AnnotationService;
 import com.forgecore.app.approval.ApprovalService;
 import com.forgecore.app.artifact.ArtifactService;
 import com.forgecore.app.catalog.CatalogService;
+import com.forgecore.app.catalog.ToolGatewayService;
 import com.forgecore.app.delivery.DeliveryService;
 import com.forgecore.app.delivery.ReleaseReceipt;
 import com.forgecore.app.executor.AgentExecutionService;
@@ -107,6 +108,7 @@ class CoreFlowIntegrationTest {
       UUID agentId = (UUID) agents.create(org, admin, new AgentService.AgentRequest(projectId, "analyst", "Analyst", "product", "test agent")).get("id");
       UUID agentVersionId = (UUID) agents.createVersion(org, admin, agentId, new AgentService.VersionRequest("cli", model.id(), "You are an analyst", Map.of(), Map.of(), List.of("git"), Map.of(), Map.of("cliKind", "codex"), Map.of("maxTokens", 1000))).get("id");
       agents.publishVersion(org, admin, agentId, agentVersionId);
+      ToolGatewayService toolGateway = new ToolGatewayService(db); assertThat(toolGateway.authorize(org, admin, projectId, agentVersionId, "git", "read").allowed()).isTrue(); assertThat(toolGateway.authorize(org, admin, projectId, agentVersionId, "shell", "execute").allowed()).isFalse();
 
       WorkflowService workflows = new WorkflowService(db, json);
       UUID workflowId = (UUID) workflows.create(org, admin, new WorkflowService.CreateWorkflow(projectId, "delivery", "Delivery", "product_delivery", "test")).get("id");
@@ -119,6 +121,8 @@ class CoreFlowIntegrationTest {
       UUID workflowVersionId = (UUID) workflows.createVersion(org, admin, workflowId, new WorkflowService.VersionRequest("1.0", graph)).get("id");
       assertThat(workflows.validate(org, workflowVersionId).valid()).isTrue();
       workflows.publish(org, admin, workflowVersionId);
+      assertThat(workflows.diff(org, workflowId, workflowVersionId, workflowVersionId).get("changed")).isEqualTo(false);
+      assertThat(workflows.rollback(org, admin, workflowId, workflowVersionId).get("status")).isEqualTo("draft");
 
       RunService runs = new RunService(db, json);
       RequirementService requirements = new RequirementService(db, json, runs);
@@ -126,6 +130,7 @@ class CoreFlowIntegrationTest {
       var analysis = requirements.analyze(org, admin, requirementId, new RequirementService.AnalyzeRequest("standard_prd_analysis", workflowVersionId, Map.of("scope", "core")));
       assertThat(analysis.runId()).isNotNull();
       assertThat(runs.get(org, analysis.runId()).get("status")).isEqualTo("queued");
+      assertThat(runs.reconcile(org, admin, analysis.runId())).containsKeys("status", "recommendedAction", "consistent");
 
       FilesystemObjectStorage storage = new FilesystemObjectStorage(tempDir.resolve("artifacts").toString());
       ArtifactService artifacts = new ArtifactService(db, storage, json);

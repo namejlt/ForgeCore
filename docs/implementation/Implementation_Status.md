@@ -9,9 +9,9 @@
 |---|---|
 | 身份与组织 | 本地 Argon2id、RS256 Access JWT、Refresh Cookie 原子轮换/撤销、管理员 Bootstrap；组织/部门/用户/角色/权限、用户禁用即撤销 Refresh Token、项目成员与项目角色 |
 | 项目与仓库 | 项目创建/详情/编辑/暂停/激活/归档、技术栈/构建配置/开发规范、默认质量规则；多 GitLab 仓库绑定、连通性检查/解绑、仓库凭据引用；部署环境 |
-| 需求与产物 | 五类需求、版本追加、分析运行、AI PRD 结果写入新版本、版本对比、终止、附件对象存储；12 类 Artifact Schema 校验、版本化、预览、对比、签名下载 URL |
-| Agent 与模型 | Provider/Model/Tool 目录、模型配置健康检查、Agent 版本发布、冒烟评估、输出 JSON Schema 校验、工具白名单与工具定义校验、模型用量记录；Codex CLI Runner |
-| SOP 与运行 | Vue Flow 2 设计器、节点编辑、图校验、条件边持久化与路由、草稿/发布、不可变快照；Temporal Workflow/Activity、DAG 拓扑、暂停/恢复/取消、打回返工、反馈注入、审批信号幂等、Outbox、运行 SSE |
+| 需求与产物 | 五类需求、版本追加、分析运行、AI PRD 结果写入新版本、版本对比、终止、附件对象存储；12 类 Artifact Schema 校验、版本化、预览、对比、签名下载 URL、任务产物查询；通用实体批注 API |
+| Agent 与模型 | Provider/Model/Tool 目录、模型配置健康检查、Agent 版本发布、冒烟评估、输出 JSON Schema 校验、Tool Gateway 授权/白名单/工具定义审计、模型路由与用量记录；Codex CLI Runner |
+| SOP 与运行 | Vue Flow 2 设计器、节点编辑、图校验、SOP-01–04 模板、条件边持久化与路由、草稿/发布/回滚、不可变快照；Temporal Workflow/Activity、DAG 拓扑、暂停/恢复/取消、打回返工、反馈注入、审批信号幂等、Outbox、运行 SSE、投影对账 |
 | 审批 | 七种动作、补充信息往返、升级、超时升级通知（不自动放行）、项目角色/指定审批人校验、审批详情/历史、G01 与需求状态联动 |
 | 质量与评审 | 默认阻断质量规则、规则/检查/限时豁免、测试用例与执行记录、质量报告、独立代码评审（实现人/评审人分离） |
 | 交付与发布 | GitLab MR/Pipeline/Webhook 去重、Pipeline 触发、G07/G08 门禁、测试/生产部署记录、验收、回滚、交付报告 |
@@ -40,6 +40,7 @@ mvn -s D:\download\forgecore-maven-settings.xml -f backend/pom.xml clean test
   - `CoreFlowIntegrationTest`：真实 PostgreSQL + 文件对象存储 + 本地 Git 仓库，覆盖项目/组织/目录/Agent/SOP/需求/附件/产物/多仓库/审批超时/补充信息/代码评审/交付/Webhook/Pipeline/部署/回滚/报告/知识过期/治理/成本/用量/项目权限。
   - `IdempotencyFilterIntegrationTest`：真实数据库验证 JSON 写请求幂等重放、哈希冲突和失败重试。
   - `SopRunWorkflowImplTest`：Temporal 测试运行时验证打回回退和条件分支路由。
+  - 新增 Tool Gateway、SOP 模板、工作流版本对比/回滚、运行投影对账、运行 SSE、组织/部门/用户管理、标注与需求附件测试断言。
   - GitLab HTTP、SecretResolver、S3/FS 存储、CLI Runner 清单、认证等单元测试。
 
 ### 前端
