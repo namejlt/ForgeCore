@@ -1,0 +1,14 @@
+html, body, #app { height: 100%; margin: 0; font-family: Inter, "Microsoft YaHei", sans-serif; background: #f5f7fb; }
+.app-shell { min-height: 100%; }
+.brand { color: white; font-weight: 700; font-size: 20px; padding: 20px 24px; letter-spacing: .4px; }
+.topbar { display: flex; justify-content: flex-end; align-items: center; gap: 8px; background: white; padding: 0 24px; border-bottom: 1px solid #eef0f4; }
+.content { padding: 24px; }
+.page-title { margin: 0 0 16px; font-size: 22px; }
+.card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+.login-page { min-height: 100%; display: grid; place-items: center; background: linear-gradient(135deg, #10203d, #254d86); }
+.login-card { width: 380px; padding: 28px; background: white; border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.22); }
+.login-card h1 { margin: 0 0 4px; }
+.muted { color: #6b7280; margin-bottom: 20px; }
+
+.page-title-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.page-title-row .page-title { margin-bottom: 0; }

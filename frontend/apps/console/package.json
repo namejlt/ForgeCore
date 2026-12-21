@@ -1,0 +1,34 @@
+{
+  "name": "@forgecore/console",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "generate:api": "openapi-typescript ../../../docs/reference/api/openapi.v1.0.0.baseline.yaml -o src/api/schema.d.ts"
+  },
+  "dependencies": {
+    "@tanstack/vue-query": "5.108.9",
+    "@xyflow/vue": "2.1.0",
+    "@vueuse/core": "^14.0.0",
+    "ant-design-vue": "4.2.6",
+    "pinia": "3.0.3",
+    "vue": "3.5.48",
+    "vue-router": "4.6.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@vitejs/plugin-vue": "6.0.1",
+    "@vue/test-utils": "2.4.6",
+    "jsdom": "27.0.0",
+    "openapi-typescript": "7.10.0",
+    "typescript": "5.9.3",
+    "vite": "7.2.2",
+    "vitest": "3.2.4",
+    "vue-tsc": "3.1.3"
+  }
+}

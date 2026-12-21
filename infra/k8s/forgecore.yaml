@@ -1,0 +1,80 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: forgecore
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forgecore-control
+  namespace: forgecore
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forgecore-config
+  namespace: forgecore
+data:
+  FORGECORE_DB_HOST: postgres.forgecore.svc
+  FORGECORE_DB_PORT: "5432"
+  FORGECORE_DB_NAME: forgecore
+  FORGECORE_COOKIE_SECURE: "true"
+  TEMPORAL_TARGET: temporal-frontend.forgecore.svc:7233
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forgecore-api
+  namespace: forgecore
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: forgecore-api } }
+  template:
+    metadata: { labels: { app: forgecore-api } }
+    spec:
+      serviceAccountName: forgecore-control
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: api
+          image: registry.intra.example/forgecore/api:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 8080 }]
+          envFrom:
+            - configMapRef: { name: forgecore-config }
+            - secretRef: { name: forgecore-db }
+          resources:
+            requests: { cpu: "250m", memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          readinessProbe: { httpGet: { path: /api/v1/health, port: 8080 }, initialDelaySeconds: 10, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /actuator/health, port: 8080 }, initialDelaySeconds: 20, periodSeconds: 20 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: forgecore-api, namespace: forgecore }
+spec:
+  selector: { app: forgecore-api }
+  ports: [{ name: http, port: 80, targetPort: 8080 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: forgecore-default-deny, namespace: forgecore }
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: forgecore-api-allow, namespace: forgecore }
+spec:
+  podSelector: { matchLabels: { app: forgecore-api } }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } } }]
+      ports: [{ protocol: TCP, port: 8080 }]
+  egress:
+    - to: [{ podSelector: { matchLabels: { app: postgres } } }]
+      ports: [{ protocol: TCP, port: 5432 }]
+    - to: [{ podSelector: { matchLabels: { app: temporal-frontend } } }]
+      ports: [{ protocol: TCP, port: 7233 }]

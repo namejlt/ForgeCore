@@ -1,0 +1,13 @@
+{
+  "name": "forgecore-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev": "pnpm --filter @forgecore/console dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "generate:api": "pnpm --filter @forgecore/console generate:api"
+  }
+}

@@ -1,0 +1,11 @@
+# Build output
+backend/**/target/
+frontend/**/node_modules/
+frontend/**/dist/
+frontend/.pnpm-store/
+.vscode/
+.idea/
+*.iml
+*.log
+.env
+.env.local

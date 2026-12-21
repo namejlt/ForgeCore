@@ -1,0 +1,37 @@
+server:
+  port: ${SERVER_PORT:8080}
+spring:
+  application:
+    name: forgecore-api
+  datasource:
+    url: jdbc:postgresql://${FORGECORE_DB_HOST:localhost}:${FORGECORE_DB_PORT:5432}/${FORGECORE_DB_NAME:forgecore}
+    username: ${FORGECORE_DB_USER:forgecore_app}
+    password: ${FORGECORE_DB_PASSWORD:forgecore_app}
+    hikari:
+      maximum-pool-size: 10
+  flyway:
+    enabled: true
+    create-schemas: true
+    default-schema: forgecore
+    schemas: forgecore
+    locations: classpath:db/migration
+  jackson:
+    default-property-inclusion: non_null
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+forgecore:
+  security:
+    cookie-secure: ${FORGECORE_COOKIE_SECURE:false}
+    jwt:
+      issuer: ${FORGECORE_JWT_ISSUER:forgecore-local}
+  temporal:
+    target: ${TEMPORAL_TARGET:127.0.0.1:7233}
+    namespace: ${TEMPORAL_NAMESPACE:forgecore}
+  bootstrap:
+    org-code: ${FORGECORE_BOOTSTRAP_ORG_CODE:}
+    org-name: ${FORGECORE_BOOTSTRAP_ORG_NAME:ForgeCore}
+    username: ${FORGECORE_BOOTSTRAP_USERNAME:admin}
+    password: ${FORGECORE_BOOTSTRAP_PASSWORD:}

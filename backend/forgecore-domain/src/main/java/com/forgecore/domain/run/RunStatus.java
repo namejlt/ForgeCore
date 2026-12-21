@@ -1,0 +1,2 @@
+package com.forgecore.domain.run;
+public enum RunStatus { CREATED, QUEUED, RUNNING, WAITING_APPROVAL, PAUSED, BLOCKED, FAILED, COMPLETED, CANCELLED, TERMINATED }

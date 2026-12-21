@@ -1,0 +1,11 @@
+package com.forgecore.app.auth;
+import java.time.Instant;
+import java.util.*;
+public interface AuthRepository {
+  Optional<UUID> resolveOrganization(String organizationCode);
+  Optional<LoginUser> findLoginUser(UUID organizationId, String username);
+  Optional<LoginUser> findUser(UUID organizationId, UUID userId);
+  void saveRefreshToken(UUID organizationId, UUID userId, UUID tokenId, String tokenHash, Instant expiresAt);
+  Optional<RefreshTokenRecord> findRefreshToken(UUID organizationId, String tokenHash);
+  void revokeRefreshToken(UUID organizationId, UUID tokenId, Instant revokedAt);
+}

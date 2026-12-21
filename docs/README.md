@@ -11,6 +11,7 @@
 | OpenAPI V1.0 基线 | [reference/api/openapi.v1.0.0.baseline.yaml](reference/api/openapi.v1.0.0.baseline.yaml) | 附件原始契约存档；实施前须按技术设计第 21 节补齐缺口 |
 | 核心数据库 DDL V001 | [reference/database/V001__forgecore_core_schema.sql](reference/database/V001__forgecore_core_schema.sql) | PostgreSQL 43 张核心表基线；须在 staging 真实执行验证 |
 | 组织隔离 RLS V002 | [reference/database/V002__row_level_security.sql](reference/database/V002__row_level_security.sql) | 组织级行级安全策略；须使用非 Owner/非 BYPASSRLS 运行账号验证 |
+| Phase 0/1 实施状态 | [implementation/Phase1_Status.md](implementation/Phase1_Status.md) | 已实现范围、自动化验证结果与后续阶段清单 |
 
 ## 权威顺序
 
