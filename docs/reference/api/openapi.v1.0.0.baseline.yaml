@@ -1,0 +1,1296 @@
+openapi: 3.1.0
+info:
+  title: ForgeCore API
+  version: 1.0.0
+  description: >-
+    Internal enterprise API for AI software delivery orchestration. All resources are
+    organization-scoped. Mutating requests should include Idempotency-Key where noted.
+servers:
+  - url: https://forgecore.intra.example.com/api/v1
+    description: Internal production endpoint
+security:
+  - bearerAuth: []
+tags:
+  - name: Projects
+  - name: Requirements
+  - name: Artifacts
+  - name: Agents
+  - name: Workflows
+  - name: Runs
+  - name: Approvals
+  - name: Quality
+  - name: Delivery
+  - name: Webhooks
+paths:
+  /health:
+    get:
+      tags: [Projects]
+      security: []
+      summary: Liveness endpoint
+      responses:
+        '200':
+          description: Process is alive
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HealthResponse'}
+  /projects:
+    get:
+      tags: [Projects]
+      summary: List projects visible to the caller
+      parameters:
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/Size'}
+        - name: status
+          in: query
+          schema: {type: string, enum: [active, paused, archived]}
+      responses:
+        '200':
+          description: Project page
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectPage'}
+    post:
+      tags: [Projects]
+      summary: Create a project
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProjectCreateRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Project'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /projects/{projectId}:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+    get:
+      tags: [Projects]
+      summary: Get project details
+      responses:
+        '200':
+          description: Project
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Project'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [Projects]
+      summary: Update project metadata
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: {$ref: '#/components/schemas/ProjectUpdateRequest'}
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Project'}
+  /projects/{projectId}/repositories:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+    get:
+      tags: [Projects]
+      summary: List GitLab repositories linked to a project
+      responses:
+        '200':
+          description: Repository list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Repository'}
+    post:
+      tags: [Projects]
+      summary: Link a GitLab repository to a project
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RepositoryLinkRequest'}
+      responses:
+        '201':
+          description: Linked repository
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Repository'}
+  /requirements:
+    get:
+      tags: [Requirements]
+      summary: Search requirements
+      parameters:
+        - name: projectId
+          in: query
+          required: true
+          schema: {type: string, format: uuid}
+        - name: status
+          in: query
+          schema: {type: string}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/Size'}
+      responses:
+        '200':
+          description: Requirement page
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RequirementPage'}
+    post:
+      tags: [Requirements]
+      summary: Submit a product requirement or defect
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RequirementCreateRequest'}
+      responses:
+        '201':
+          description: Requirement created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Requirement'}
+  /requirements/{requirementId}:
+    parameters:
+      - name: requirementId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Requirements]
+      summary: Get requirement detail and current version
+      responses:
+        '200':
+          description: Requirement detail
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Requirement'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /requirements/{requirementId}/versions:
+    parameters:
+      - name: requirementId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Requirements]
+      summary: List requirement versions
+      responses:
+        '200':
+          description: Requirement versions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/RequirementVersion'}
+    post:
+      tags: [Requirements]
+      summary: Create a new requirement revision
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RequirementRevisionRequest'}
+      responses:
+        '201':
+          description: New immutable version
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RequirementVersion'}
+  /requirements/{requirementId}/analyze:
+    post:
+      tags: [Requirements]
+      summary: Start AI requirement analysis using a selected SOP or analysis profile
+      parameters:
+        - name: requirementId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RequirementAnalyzeRequest'}
+      responses:
+        '202':
+          description: Analysis run accepted
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunAccepted'}
+  /artifacts/{artifactId}:
+    parameters:
+      - name: artifactId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Artifacts]
+      summary: Get artifact metadata and a short-lived download URL
+      responses:
+        '200':
+          description: Artifact metadata
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Artifact'}
+  /agents:
+    get:
+      tags: [Agents]
+      summary: List Agent definitions
+      parameters:
+        - name: projectId
+          in: query
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Agent definitions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Agent'}
+    post:
+      tags: [Agents]
+      summary: Create an Agent definition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentCreateRequest'}
+      responses:
+        '201':
+          description: Agent created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Agent'}
+  /agents/{agentId}/versions:
+    parameters:
+      - name: agentId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Agents]
+      summary: List immutable Agent versions
+      responses:
+        '200':
+          description: Agent versions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/AgentVersion'}
+    post:
+      tags: [Agents]
+      summary: Create an Agent version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentVersionCreateRequest'}
+      responses:
+        '201':
+          description: Created version
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentVersion'}
+  /workflows:
+    get:
+      tags: [Workflows]
+      summary: List SOP definitions
+      parameters:
+        - name: projectId
+          in: query
+          schema: {type: string, format: uuid}
+        - name: category
+          in: query
+          schema: {type: string}
+      responses:
+        '200':
+          description: Workflow list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Workflow'}
+    post:
+      tags: [Workflows]
+      summary: Create an SOP definition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkflowCreateRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Workflow'}
+  /workflows/{workflowId}/versions:
+    parameters:
+      - name: workflowId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Workflows]
+      summary: List SOP versions
+      responses:
+        '200':
+          description: Workflow versions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/WorkflowVersion'}
+    post:
+      tags: [Workflows]
+      summary: Save a new workflow draft version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkflowVersionCreateRequest'}
+      responses:
+        '201':
+          description: Draft version created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkflowVersion'}
+  /workflow-versions/{versionId}/validate:
+    post:
+      tags: [Workflows]
+      summary: Validate graph topology, schemas, references, security policies and budgets
+      parameters:
+        - name: versionId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Validation report
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ValidationReport'}
+  /workflow-versions/{versionId}/publish:
+    post:
+      tags: [Workflows]
+      summary: Publish a validated immutable SOP version
+      parameters:
+        - name: versionId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Published version
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkflowVersion'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /runs:
+    get:
+      tags: [Runs]
+      summary: List workflow runs
+      parameters:
+        - name: projectId
+          in: query
+          required: true
+          schema: {type: string, format: uuid}
+        - name: status
+          in: query
+          schema: {type: string}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/Size'}
+      responses:
+        '200':
+          description: Workflow run page
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunPage'}
+    post:
+      tags: [Runs]
+      summary: Start a workflow run from a published SOP version
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RunCreateRequest'}
+      responses:
+        '202':
+          description: Run accepted
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunAccepted'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /runs/{runId}:
+    parameters:
+      - name: runId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Runs]
+      summary: Get workflow run projection
+      responses:
+        '200':
+          description: Run detail
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Run'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /runs/{runId}/pause:
+    post:
+      tags: [Runs]
+      summary: Request a cooperative pause
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '202': {description: Pause requested}
+  /runs/{runId}/resume:
+    post:
+      tags: [Runs]
+      summary: Resume a paused or blocked run after authorized intervention
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                operatorNote: {type: string, maxLength: 4000}
+      responses:
+        '202': {description: Resume requested}
+  /runs/{runId}/cancel:
+    post:
+      tags: [Runs]
+      summary: Cancel a running workflow
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: {type: string, minLength: 1, maxLength: 2000}
+      responses:
+        '202': {description: Cancellation requested}
+  /runs/{runId}/nodes:
+    get:
+      tags: [Runs]
+      summary: List node execution projections
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Node executions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/NodeExecution'}
+  /runs/{runId}/events:
+    get:
+      tags: [Runs]
+      summary: Read audit / timeline events for the run
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: afterId
+          in: query
+          schema: {type: integer, format: int64}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+      responses:
+        '200':
+          description: Timeline events
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/AuditEvent'}
+  /approvals/pending:
+    get:
+      tags: [Approvals]
+      summary: List approvals requiring action by the current user
+      parameters:
+        - name: projectId
+          in: query
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/Size'}
+      responses:
+        '200':
+          description: Pending approvals
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApprovalPage'}
+  /approvals/{approvalId}/decide:
+    post:
+      tags: [Approvals]
+      summary: Record an authorized human gate decision
+      parameters:
+        - name: approvalId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ApprovalDecisionRequest'}
+      responses:
+        '200':
+          description: Decision recorded; workflow signal is dispatched through outbox
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Approval'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /runs/{runId}/quality:
+    get:
+      tags: [Quality]
+      summary: Get quality checks and gate result for a run
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Quality report
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QualityReport'}
+  /runs/{runId}/deliveries:
+    post:
+      tags: [Delivery]
+      summary: Create GitLab merge request after policy checks
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeliveryCreateRequest'}
+      responses:
+        '202':
+          description: Delivery operation accepted
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Delivery'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /deliveries/{deliveryId}:
+    get:
+      tags: [Delivery]
+      summary: Get delivery status
+      parameters:
+        - name: deliveryId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Delivery
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Delivery'}
+  /webhooks/gitlab:
+    post:
+      tags: [Webhooks]
+      security: []
+      summary: Receive GitLab webhook events
+      parameters:
+        - name: X-Gitlab-Token
+          in: header
+          required: true
+          schema: {type: string}
+        - name: X-Gitlab-Event
+          in: header
+          required: true
+          schema: {type: string}
+        - name: X-Gitlab-Event-UUID
+          in: header
+          required: false
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        '202': {description: Webhook accepted}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /models/providers:
+    get:
+      tags: [Agents]
+      summary: List configured model providers
+      responses:
+        '200': {description: Provider list}
+    post:
+      tags: [Agents]
+      summary: Register a model provider; secretRef must reference Secret Manager
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [providerCode, name, providerType]
+              properties:
+                providerCode: {type: string}
+                name: {type: string}
+                providerType: {type: string, enum: [openai_compatible, anthropic, azure_openai, local, custom]}
+                baseUrl: {type: string, format: uri}
+                secretRef: {type: string}
+                config: {type: object}
+      responses:
+        '201': {description: Provider registered}
+  /models/configs:
+    get:
+      tags: [Agents]
+      summary: List model configurations
+      responses:
+        '200': {description: Model configuration list}
+    post:
+      tags: [Agents]
+      summary: Register a model configuration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [providerId, modelCode, displayName]
+              properties:
+                providerId: {type: string, format: uuid}
+                modelCode: {type: string}
+                displayName: {type: string}
+                contextWindow: {type: integer}
+                maxOutputTokens: {type: integer}
+                capabilities: {type: object}
+                pricing: {type: object}
+      responses:
+        '201': {description: Model registered}
+  /tools:
+    get:
+      tags: [Agents]
+      summary: List tool definitions visible to the caller
+      responses:
+        '200': {description: Tool list}
+    post:
+      tags: [Agents]
+      summary: Create a controlled tool definition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [toolCode, name, toolType, inputSchema, permissionSchema]
+              properties:
+                toolCode: {type: string}
+                name: {type: string}
+                toolType: {type: string}
+                inputSchema: {type: object}
+                permissionSchema: {type: object}
+                secretRef: {type: string}
+                config: {type: object}
+      responses:
+        '201': {description: Tool created}
+  /quality/rules:
+    get:
+      tags: [Quality]
+      summary: List quality rules for a project
+      parameters:
+        - name: projectId
+          in: query
+          schema: {type: string, format: uuid}
+      responses:
+        '200': {description: Quality rules}
+    post:
+      tags: [Quality]
+      summary: Create or update a quality rule definition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ruleCode, name, category, severity, isBlocking]
+              properties:
+                projectId: {type: string, format: uuid}
+                ruleCode: {type: string}
+                name: {type: string}
+                category: {type: string}
+                severity: {type: string}
+                isBlocking: {type: boolean}
+                ruleConfig: {type: object}
+      responses:
+        '201': {description: Quality rule created}
+  /knowledge/documents:
+    get:
+      tags: [Projects]
+      summary: List knowledge documents within authorized scope
+      parameters:
+        - name: projectId
+          in: query
+          schema: {type: string, format: uuid}
+      responses:
+        '200': {description: Knowledge document list}
+    post:
+      tags: [Projects]
+      summary: Register an uploaded or integrated knowledge document
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, sourceType]
+              properties:
+                projectId: {type: string, format: uuid}
+                title: {type: string}
+                sourceType: {type: string, enum: [upload, git, url, manual, integration]}
+                sourceUri: {type: string}
+                storageUri: {type: string}
+                accessScope: {type: object}
+                metadata: {type: object}
+      responses:
+        '202': {description: Indexing request accepted}
+  /knowledge/documents/{documentId}/reindex:
+    post:
+      tags: [Projects]
+      summary: Rebuild searchable chunks for a knowledge document
+      parameters:
+        - name: documentId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '202': {description: Reindexing accepted}
+  /runs/{runId}/stream:
+    get:
+      tags: [Runs]
+      summary: Subscribe to run projection updates using Server-Sent Events
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: afterEventId
+          in: query
+          schema: {type: integer, format: int64}
+      responses:
+        '200':
+          description: Server-Sent Events stream
+          content:
+            text/event-stream:
+              schema: {type: string}
+  /deliveries/{deliveryId}/deploy:
+    post:
+      tags: [Delivery]
+      summary: Request deployment to a configured environment; production requires a prior release approval
+      parameters:
+        - name: deliveryId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [environmentId]
+              properties:
+                environmentId: {type: string, format: uuid}
+                changeReference: {type: string}
+      responses:
+        '202': {description: Deployment requested}
+  /deliveries/{deliveryId}/release-approval:
+    post:
+      tags: [Delivery]
+      summary: Record an authorized release approval
+      parameters:
+        - name: deliveryId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision, comment]
+              properties:
+                decision: {type: string, enum: [approve, reject]}
+                comment: {type: string, minLength: 1}
+      responses:
+        '200': {description: Release approval recorded}
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    ProjectId:
+      name: projectId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    Page:
+      name: page
+      in: query
+      schema: {type: integer, minimum: 0, default: 0}
+    Size:
+      name: size
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, minLength: 8, maxLength: 200}
+  responses:
+    Unauthorized:
+      description: Authentication missing or invalid
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+    Forbidden:
+      description: Caller is authenticated but lacks permission
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+    NotFound:
+      description: Resource not found in caller's organization / project scope
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+    Conflict:
+      description: State conflict or idempotency key reused with different request
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+    ValidationError:
+      description: Request failed validation
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [UP]}
+        service: {type: string}
+    ApiError:
+      type: object
+      required: [type, title, status, code, traceId]
+      properties:
+        type: {type: string, format: uri-reference}
+        title: {type: string}
+        status: {type: integer}
+        code: {type: string}
+        detail: {type: string}
+        traceId: {type: string}
+        fieldErrors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: {type: string}
+              message: {type: string}
+    PageMeta:
+      type: object
+      required: [page, size, totalElements, totalPages]
+      properties:
+        page: {type: integer}
+        size: {type: integer}
+        totalElements: {type: integer, format: int64}
+        totalPages: {type: integer}
+    Project:
+      type: object
+      required: [id, projectKey, name, status, defaultBranch, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        projectKey: {type: string}
+        name: {type: string}
+        description: {type: string}
+        status: {type: string}
+        defaultBranch: {type: string}
+        frontendStack: {type: object, additionalProperties: true}
+        backendStack: {type: object, additionalProperties: true}
+        createdAt: {type: string, format: date-time}
+    ProjectCreateRequest:
+      type: object
+      required: [projectKey, name, defaultBranch]
+      properties:
+        projectKey: {type: string, pattern: '^[A-Z][A-Z0-9_-]{1,63}$'}
+        name: {type: string, minLength: 2, maxLength: 200}
+        description: {type: string, maxLength: 10000}
+        defaultBranch: {type: string, default: main}
+        frontendStack: {type: object, additionalProperties: true}
+        backendStack: {type: object, additionalProperties: true}
+        databaseStack: {type: object, additionalProperties: true}
+        buildConfig: {type: object, additionalProperties: true}
+    ProjectUpdateRequest:
+      type: object
+      properties:
+        name: {type: string, maxLength: 200}
+        description: {type: string}
+        status: {type: string, enum: [active, paused, archived]}
+        developmentRules: {type: string}
+        settings: {type: object, additionalProperties: true}
+    ProjectPage:
+      type: object
+      required: [items, page]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Project'}}
+        page: {$ref: '#/components/schemas/PageMeta'}
+    Repository:
+      type: object
+      required: [id, provider, gitlabInstanceUrl, gitlabProjectId, projectPath, defaultBranch, status]
+      properties:
+        id: {type: string, format: uuid}
+        provider: {type: string, enum: [gitlab]}
+        gitlabInstanceUrl: {type: string, format: uri}
+        gitlabProjectId: {type: integer, format: int64}
+        projectPath: {type: string}
+        cloneUrl: {type: string, format: uri}
+        webUrl: {type: string, format: uri}
+        defaultBranch: {type: string}
+        status: {type: string}
+    RepositoryLinkRequest:
+      type: object
+      required: [gitlabInstanceUrl, gitlabProjectId, projectPath, cloneUrl, credentialSecretRef]
+      properties:
+        gitlabInstanceUrl: {type: string, format: uri}
+        gitlabProjectId: {type: integer, format: int64}
+        namespacePath: {type: string}
+        projectPath: {type: string}
+        cloneUrl: {type: string, format: uri}
+        webUrl: {type: string, format: uri}
+        defaultBranch: {type: string}
+        credentialSecretRef: {type: string, description: 'Reference to secret manager, never the token itself'}
+    Requirement:
+      type: object
+      required: [id, projectId, requirementKey, title, status, currentVersionNo]
+      properties:
+        id: {type: string, format: uuid}
+        projectId: {type: string, format: uuid}
+        requirementKey: {type: string}
+        title: {type: string}
+        requirementType: {type: string}
+        priority: {type: string}
+        status: {type: string}
+        currentVersionNo: {type: integer}
+        createdAt: {type: string, format: date-time}
+    RequirementCreateRequest:
+      type: object
+      required: [projectId, title, requirementType, rawInput]
+      properties:
+        projectId: {type: string, format: uuid}
+        title: {type: string, maxLength: 300}
+        requirementType: {type: string, enum: [product, feature, bug, tech_debt, change]}
+        priority: {type: string, enum: [critical, high, medium, low], default: medium}
+        rawInput:
+          type: object
+          required: [description]
+          properties:
+            description: {type: string, minLength: 10}
+            businessGoal: {type: string}
+            constraints: {type: array, items: {type: string}}
+            attachments: {type: array, items: {type: string, format: uuid}}
+          additionalProperties: true
+    RequirementRevisionRequest:
+      type: object
+      required: [changeReason, rawInput]
+      properties:
+        changeReason: {type: string, minLength: 1}
+        rawInput: {type: object, additionalProperties: true}
+    RequirementAnalyzeRequest:
+      type: object
+      required: [analysisProfile]
+      properties:
+        analysisProfile: {type: string, default: standard_prd_analysis}
+        workflowVersionId: {type: string, format: uuid}
+        constraints: {type: object, additionalProperties: true}
+    RequirementVersion:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        versionNo: {type: integer}
+        prdMarkdown: {type: string}
+        prdJson: {type: object, additionalProperties: true}
+        userStories: {type: array, items: {type: object}}
+        acceptanceCriteria: {type: array, items: {type: object}}
+        openQuestions: {type: array, items: {type: object}}
+        createdAt: {type: string, format: date-time}
+    RequirementPage:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Requirement'}}
+        page: {$ref: '#/components/schemas/PageMeta'}
+    Artifact:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        artifactKey: {type: string}
+        artifactType: {type: string}
+        name: {type: string}
+        versionNo: {type: integer}
+        contentType: {type: string}
+        checksum: {type: string}
+        downloadUrl: {type: string, format: uri, description: 'Short-lived signed URL'}
+        createdAt: {type: string, format: date-time}
+    Agent:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        agentCode: {type: string}
+        name: {type: string}
+        roleType: {type: string}
+        description: {type: string}
+        status: {type: string}
+    AgentCreateRequest:
+      type: object
+      required: [agentCode, name, roleType]
+      properties:
+        projectId: {type: string, format: uuid}
+        agentCode: {type: string}
+        name: {type: string}
+        roleType: {type: string}
+        description: {type: string}
+    AgentVersion:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        versionNo: {type: integer}
+        executorType: {type: string, enum: [api, cli]}
+        modelConfigId: {type: string, format: uuid}
+        inputSchema: {type: object}
+        outputSchema: {type: object}
+        toolAllowlist: {type: array, items: {type: string}}
+        checksum: {type: string}
+        status: {type: string}
+    AgentVersionCreateRequest:
+      type: object
+      required: [executorType, systemPrompt, inputSchema, outputSchema]
+      properties:
+        executorType: {type: string, enum: [api, cli]}
+        modelConfigId: {type: string, format: uuid}
+        systemPrompt: {type: string}
+        inputSchema: {type: object}
+        outputSchema: {type: object}
+        toolAllowlist: {type: array, items: {type: string}}
+        executionConfig: {type: object}
+        budgetConfig: {type: object}
+    Workflow:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        workflowCode: {type: string}
+        name: {type: string}
+        category: {type: string}
+        status: {type: string}
+    WorkflowCreateRequest:
+      type: object
+      required: [workflowCode, name, category]
+      properties:
+        projectId: {type: string, format: uuid}
+        workflowCode: {type: string}
+        name: {type: string}
+        category: {type: string}
+        description: {type: string}
+    WorkflowVersion:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        versionNo: {type: integer}
+        specSchemaVersion: {type: string}
+        checksum: {type: string}
+        status: {type: string, enum: [draft, published, deprecated]}
+        publishedAt: {type: string, format: date-time}
+    WorkflowVersionCreateRequest:
+      type: object
+      required: [specSchemaVersion, spec]
+      properties:
+        specSchemaVersion: {type: string}
+        spec: {type: object, additionalProperties: true, description: 'Canonical SOP graph; validated server-side'}
+    ValidationReport:
+      type: object
+      required: [valid, errors, warnings]
+      properties:
+        valid: {type: boolean}
+        errors: {type: array, items: {$ref: '#/components/schemas/ValidationIssue'}}
+        warnings: {type: array, items: {$ref: '#/components/schemas/ValidationIssue'}}
+    ValidationIssue:
+      type: object
+      properties:
+        code: {type: string}
+        nodeKey: {type: string}
+        message: {type: string}
+        path: {type: string}
+    RunCreateRequest:
+      type: object
+      required: [projectId, workflowVersionId, displayName, input]
+      properties:
+        projectId: {type: string, format: uuid}
+        workflowVersionId: {type: string, format: uuid}
+        requirementId: {type: string, format: uuid}
+        displayName: {type: string}
+        input: {type: object, additionalProperties: true}
+        selectedRepositories: {type: array, items: {type: string, format: uuid}}
+    RunAccepted:
+      type: object
+      required: [runId, status, acceptedAt]
+      properties:
+        runId: {type: string, format: uuid}
+        temporalWorkflowId: {type: string}
+        status: {type: string, enum: [queued, running]}
+        acceptedAt: {type: string, format: date-time}
+    Run:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        projectId: {type: string, format: uuid}
+        workflowVersionId: {type: string, format: uuid}
+        requirementId: {type: string, format: uuid}
+        displayName: {type: string}
+        status: {type: string}
+        currentNodeKey: {type: string}
+        startedAt: {type: string, format: date-time}
+        completedAt: {type: string, format: date-time}
+        totalTokens: {type: integer, format: int64}
+        totalCost: {type: number}
+    RunPage:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Run'}}
+        page: {$ref: '#/components/schemas/PageMeta'}
+    NodeExecution:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        nodeKey: {type: string}
+        nodeType: {type: string}
+        iterationNo: {type: integer}
+        status: {type: string}
+        retryCount: {type: integer}
+        inputSnapshot: {type: object}
+        outputSnapshot: {type: object}
+        startedAt: {type: string, format: date-time}
+        completedAt: {type: string, format: date-time}
+    Approval:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        approvalCode: {type: string}
+        approvalType: {type: string}
+        status: {type: string}
+        runId: {type: string, format: uuid}
+        nodeExecutionId: {type: string, format: uuid}
+        approverUserId: {type: string, format: uuid}
+        decision: {type: string}
+        comment: {type: string}
+        decidedAt: {type: string, format: date-time}
+    ApprovalDecisionRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision: {type: string, enum: [approve, reject, request_changes, cancel]}
+        comment: {type: string, maxLength: 4000}
+        feedbackTargetNodeKey: {type: string}
+        feedback: {type: string, maxLength: 8000}
+    ApprovalPage:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Approval'}}
+        page: {$ref: '#/components/schemas/PageMeta'}
+    AuditEvent:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        action: {type: string}
+        resourceType: {type: string}
+        resourceId: {type: string}
+        actorType: {type: string}
+        actorId: {type: string}
+        occurredAt: {type: string, format: date-time}
+        metadata: {type: object}
+    QualityReport:
+      type: object
+      properties:
+        runId: {type: string, format: uuid}
+        gatePassed: {type: boolean}
+        blockingFailures: {type: integer}
+        checks: {type: array, items: {type: object}}
+        testSummary: {type: object}
+    DeliveryCreateRequest:
+      type: object
+      required: [repositoryId, sourceBranch, targetBranch]
+      properties:
+        repositoryId: {type: string, format: uuid}
+        sourceBranch: {type: string}
+        targetBranch: {type: string}
+        title: {type: string}
+        description: {type: string}
+        createMergeRequest: {type: boolean, default: true}
+    Delivery:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        runId: {type: string, format: uuid}
+        status: {type: string}
+        mergeRequestIid: {type: integer, format: int64}
+        mergeRequestUrl: {type: string, format: uri}
+        pipelineId: {type: integer, format: int64}
+        pipelineUrl: {type: string, format: uri}
+        commitSha: {type: string}
