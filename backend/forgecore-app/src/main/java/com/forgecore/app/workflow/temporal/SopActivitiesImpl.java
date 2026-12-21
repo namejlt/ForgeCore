@@ -22,7 +22,8 @@ public class SopActivitiesImpl implements SopActivities {
         if (n.maxTokens() != null) config.put("maxTokens", n.maxTokens());
         return new NodeTask(organizationId, runId, n.key(), n.type() == null ? "unknown" : n.type().name().toLowerCase(Locale.ROOT), n.agentVersionId(), config);
       }).toList();
-      return new WorkflowSnapshot(organizationId, runId, nodes);
+      List<SopActivities.Edge> edges = graph.edges().stream().map(e -> new SopActivities.Edge(e.fromKey(), e.toKey(), e.condition())).toList();
+      return new WorkflowSnapshot(organizationId, runId, nodes, edges);
     });
   }
   private static List<WorkflowNode> ordered(WorkflowGraph graph) {

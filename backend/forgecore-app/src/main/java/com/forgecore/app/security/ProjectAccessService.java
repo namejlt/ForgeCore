@@ -21,6 +21,9 @@ public class ProjectAccessService {
       return count != null && count > 0;
     } catch (RuntimeException ex) { return false; }
   }
+  public boolean canManageProject(Authentication auth, UUID projectId) { return hasProjectRole(auth, projectId, Set.of("owner","manager")); }
+  public boolean canCreateRun(Authentication auth, UUID projectId) { return hasProjectRole(auth, projectId, Set.of("owner","manager","product","developer","tester")); }
+  private boolean hasProjectRole(Authentication auth, UUID projectId, Set<String> roles) { Jwt jwt = jwt(auth); if (jwt == null || projectId == null) return false; if (isAdmin(auth)) return true; try { UUID org = UUID.fromString(jwt.getClaimAsString("org_id")); UUID user = UUID.fromString(jwt.getSubject()); List<String> found = db.inTenant(org, jdbc -> jdbc.query("SELECT member_role FROM forgecore.fc_project_member WHERE organization_id = ? AND project_id = ? AND user_id = ?", (rs, row) -> rs.getString(1), org, projectId, user)); return !found.isEmpty() && roles.contains(found.getFirst()); } catch (RuntimeException ex) { return false; } }
   public boolean canRequirement(Authentication auth, UUID id) { return canForColumn(auth, "SELECT project_id FROM forgecore.fc_requirement WHERE id = ? AND deleted_at IS NULL", id, false); }
   public boolean canRun(Authentication auth, UUID id) { return canForColumn(auth, "SELECT project_id FROM forgecore.fc_workflow_run WHERE id = ?", id, false); }
   public boolean canArtifact(Authentication auth, UUID id) { return canForColumn(auth, "SELECT project_id FROM forgecore.fc_artifact WHERE id = ?", id, false); }

@@ -39,6 +39,47 @@ public class RequirementService {
       return new AnalysisAccepted(requirementId, runId, request.workflowVersionId(), "queued");
     });
   }
+  public RequirementDiff compareVersions(UUID org, UUID requirementId, int fromVersion, int toVersion) {
+    return db.inTenant(org, jdbc -> {
+      RequirementVersionView from = versionByNumber(jdbc, org, requirementId, fromVersion); RequirementVersionView to = versionByNumber(jdbc, org, requirementId, toVersion);
+      List<String> changed = new ArrayList<>();
+      if (!Objects.equals(from.rawInput(), to.rawInput())) changed.add("rawInput");
+      if (!Objects.equals(from.prdMarkdown(), to.prdMarkdown())) changed.add("prdMarkdown");
+      if (!Objects.equals(from.prdJson(), to.prdJson())) changed.add("prdJson");
+      if (!Objects.equals(from.userStories(), to.userStories())) changed.add("userStories");
+      if (!Objects.equals(from.acceptanceCriteria(), to.acceptanceCriteria())) changed.add("acceptanceCriteria");
+      if (!Objects.equals(from.openQuestions(), to.openQuestions())) changed.add("openQuestions");
+      if (!Objects.equals(from.qualitySummary(), to.qualitySummary())) changed.add("qualitySummary");
+      return new RequirementDiff(requirementId, fromVersion, toVersion, changed, from.checksum(), to.checksum());
+    });
+  }
+  public RequirementView terminate(UUID org, UUID user, UUID requirementId, String reason) {
+    return db.inTenant(org, jdbc -> {
+      RequirementView current = find(jdbc, org, requirementId);
+      if (Set.of("completed", "cancelled").contains(current.status())) throw new IllegalArgumentException("Requirement is already terminal");
+      jdbc.update("UPDATE forgecore.fc_requirement SET status = 'cancelled', updated_at = now() WHERE organization_id = ? AND id = ?", org, requirementId);
+      outbox(jdbc, org, requirementId, "RequirementTerminated", Map.of("requirementId", requirementId.toString(), "reason", reason == null ? "" : reason));
+      audit(jdbc, org, current.projectId(), user, "requirement.terminated", requirementId, null);
+      return find(jdbc, org, requirementId);
+    });
+  }
+  public RequirementVersionView recordAnalysis(UUID org, UUID user, UUID requirementId, String prdMarkdown, Map<String,Object> prdJson, List<Object> userStories, List<Object> acceptanceCriteria, List<Object> openQuestions, Map<String,Object> qualitySummary, UUID runId) {
+    return db.inTenant(org, jdbc -> {
+      RequirementView current = find(jdbc, org, requirementId);
+      if (runId != null) { Optional<RequirementVersionView> existing = jdbc.query("SELECT * FROM forgecore.fc_requirement_version WHERE organization_id = ? AND requirement_id = ? AND prd_json->>'analysisRunId' = ? ORDER BY version_no DESC LIMIT 1", (rs, row) -> versionView(rs), org, requirementId, runId.toString()).stream().findFirst(); if (existing.isPresent()) return existing.get(); }
+      int versionNo = current.currentVersionNo() + 1; UUID versionId = UUID.randomUUID();
+      Map<String,Object> raw = versionByNumber(jdbc, org, requirementId, current.currentVersionNo()).rawInput();
+      Map<String,Object> analysisJson = new LinkedHashMap<>(prdJson == null ? Map.of() : prdJson); if (runId != null) analysisJson.put("analysisRunId", runId.toString());
+      String markdown = prdMarkdown == null ? "" : prdMarkdown; String rawJson = write(analysisJson);
+      jdbc.update("INSERT INTO forgecore.fc_requirement_version(id, organization_id, requirement_id, version_no, raw_input, prd_markdown, prd_json, user_stories, acceptance_criteria, open_questions, quality_summary, checksum, created_by_type, created_by) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, 'agent', ?) ON CONFLICT (requirement_id, version_no) DO NOTHING", versionId, org, requirementId, versionNo, write(raw), markdown, rawJson, write(userStories == null ? List.of() : userStories), write(acceptanceCriteria == null ? List.of() : acceptanceCriteria), write(openQuestions == null ? List.of() : openQuestions), write(qualitySummary == null ? Map.of() : qualitySummary), sha256(markdown + rawJson), user);
+      jdbc.update("UPDATE forgecore.fc_requirement SET current_version_no = GREATEST(current_version_no, ?), status = 'waiting_approval', updated_at = now() WHERE organization_id = ? AND id = ?", versionNo, org, requirementId);
+      outbox(jdbc, org, requirementId, "RequirementAnalysisCompleted", Map.of("requirementId", requirementId.toString(), "versionNo", versionNo, "runId", runId == null ? "" : runId.toString()));
+      audit(jdbc, org, current.projectId(), user, "requirement.analysis_completed", requirementId, runId);
+      return versionByNumber(jdbc, org, requirementId, versionNo);
+    });
+  }
+  private RequirementVersionView versionByNumber(JdbcTemplate jdbc, UUID org, UUID requirementId, int versionNo) { return jdbc.query("SELECT * FROM forgecore.fc_requirement_version WHERE organization_id = ? AND requirement_id = ? AND version_no = ?", (rs, row) -> versionView(rs), org, requirementId, versionNo).stream().findFirst().orElseThrow(() -> new IllegalArgumentException("Requirement version not found: " + versionNo)); }
+  private RequirementVersionView versionById(JdbcTemplate jdbc, UUID org, UUID id) { return jdbc.query("SELECT * FROM forgecore.fc_requirement_version WHERE organization_id = ? AND id = ?", (rs, row) -> versionView(rs), org, id).stream().findFirst().orElseThrow(); }
   private void insertVersion(JdbcTemplate jdbc, UUID id, UUID org, UUID requirementId, int versionNo, Map<String,Object> rawInput, UUID user, String createdByType) { String raw = write(rawInput); jdbc.update("INSERT INTO forgecore.fc_requirement_version(id, organization_id, requirement_id, version_no, raw_input, prd_json, user_stories, acceptance_criteria, open_questions, quality_summary, checksum, created_by_type, created_by) VALUES (?, ?, ?, ?, ?::jsonb, '{}'::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, '{}'::jsonb, ?, ?, ?)", id, org, requirementId, versionNo, raw, "user".equals(createdByType) ? sha256(raw) : sha256(raw), createdByType, user); }
   private RequirementDetail detail(JdbcTemplate jdbc, UUID org, UUID id) { RequirementView req = find(jdbc, org, id); List<RequirementVersionView> versions = jdbc.query("SELECT * FROM forgecore.fc_requirement_version WHERE organization_id = ? AND requirement_id = ? ORDER BY version_no DESC", (rs, row) -> versionView(rs), org, id); return new RequirementDetail(req, versions.isEmpty() ? null : versions.getFirst(), versions); }
   private RequirementView find(JdbcTemplate jdbc, UUID org, UUID id) { return jdbc.query("SELECT * FROM forgecore.fc_requirement WHERE organization_id = ? AND id = ? AND deleted_at IS NULL", (rs, row) -> view(rs), org, id).stream().findFirst().orElseThrow(() -> new IllegalArgumentException("Requirement not found")); }
@@ -55,4 +96,5 @@ public class RequirementService {
   public record CreateRequirement(UUID projectId, String requirementKey, String title, String requirementType, String priority, Map<String,Object> rawInput) {}
   public record RevisionRequest(String changeReason, Map<String,Object> rawInput) {}
   public record AnalyzeRequest(String analysisProfile, UUID workflowVersionId, Map<String,Object> constraints) {}
+  public record RequirementDiff(UUID requirementId, int fromVersion, int toVersion, List<String> changedFields, String fromChecksum, String toChecksum) {}
 }

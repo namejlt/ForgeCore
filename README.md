@@ -4,29 +4,26 @@ ForgeCore 是公司内网私有化部署的企业级 AI 研发流水线平台。
 
 - `backend/`：Java 21、Spring Boot 4.2、Spring Security、Spring JDBC、Flyway、Temporal SDK、Codex CLI Runner。
 - `frontend/`：Vue 3.5、TypeScript、Vite、Pinia、TanStack Vue Query、Ant Design Vue、Vue Flow 2。
-- `docs/`：产品需求、详细技术设计、OpenAPI 契约、数据库迁移与实施状态。
+- `docs/`：产品需求、详细技术设计、OpenAPI 契约、实施状态与完成度审计。
 - `infra/`：Docker Compose、Kubernetes 与数据库角色初始化基线。
 
-## 已实现范围
+## 当前实现范围
 
-- 本地身份：Argon2id 密码、RS256 Access JWT、Refresh Cookie 轮换与撤销、管理员 Bootstrap、RBAC 与项目成员授权。
-- 多租户隔离：PostgreSQL 行级安全（RLS）、组织上下文事务、非 Owner/非 BYPASSRLS 运行账号验证。
-- 项目与仓库：项目创建者自动成为 Owner、项目成员管理、GitLab 仓库绑定、部署环境管理。
-- 需求与产物：需求版本、需求分析运行、PRD/原型/UI/架构/数据库/OpenAPI/测试与交付报告等类型化产物、对象存储、版本历史与差异对比。
-- SOP 与运行：SOP 图校验与发布、运行状态机、Temporal 工作流、Outbox Dispatcher、暂停/恢复/取消、人工门禁回退与返工反馈、节点/尝试/审计投影。
-- Agent 与模型：模型 Provider/Model Config/Tool 目录、Agent 版本发布与冒烟评估、Java 原生 Codex CLI Runner、工作区隔离、Git 提交与多仓库推送。
-- 审批：7 种动作（通过、修改后通过、打回、补充信息、升级、拒绝、取消）、补充信息往返、职责分离与幂等审批信号。
-- 质量与评审：质量规则、检查、限时豁免、测试用例/执行、质量门禁报告、独立代码评审与评审人校验。
-- 交付与发布：GitLab MR、Pipeline/Webhook 去重与状态投影、验收、G07/G08 门禁、生产发布审批、部署记录、回滚。
-- 知识库：文档上传与文本分块、全文检索、可选 pgvector 向量检索、Embedding Provider SPI、重建索引。
-- 治理：通知、审计事件、模型成本、运行吞吐分析，按项目权限限制可见范围。
-- 前端：项目、需求、产物、Agent、SOP 可视化设计器、运行、审批、质量、评审、交付、知识库、审计与分析页面，以及上传幂等键。
+- 身份与治理：本地 Argon2id 账号、RS256 JWT、Refresh Token 原子轮换/撤销、管理员 Bootstrap、组织/部门/用户/角色/权限、项目成员角色与用户禁用。
+- 项目与仓库：项目创建、编辑、暂停/激活/归档、技术栈与开发规范、多 GitLab 仓库绑定、连通性检查/解绑、环境元数据。
+- 需求与产物：产品/功能/缺陷/技术债/变更需求、版本化分析结果、PRD/验收标准/待确认问题、版本对比、终止、附件、12 类 Artifact Schema 校验、对象存储、预览与对比。
+- Agent 与模型：Provider/Model/Tool 目录、Agent 不可变版本、发布、冒烟评估、输出 Schema 校验、工具白名单与定义检查、模型用量记录；Codex CLI Java 原生 Runner。
+- SOP 与运行：Vue Flow 2 可视化设计器、节点配置、图校验、条件边路由、草稿/发布、不可变快照、Temporal Workflow/Activity、暂停/恢复/取消、审批回退、返工反馈、Outbox Dispatcher、运行 SSE 状态流。
+- 审批与质量：7 种审批动作、补充信息往返、超时升级（不自动放行）、角色与指定审批人校验、审批详情/历史；质量规则、检查、限时豁免、测试用例/执行、质量报告、独立代码评审。
+- 交付与知识：GitLab MR/Pipeline/Webhook 去重、测试环境部署、验收、G08 发布审批、回滚、交付报告；知识文档上传/原文下载、分块、全文/向量 SPI、访问范围过滤、有效期与过期清理、重建索引。
+- 可观测与治理：通知、追加式审计、模型成本、运行吞吐、模型供应商配置健康检查。
 
 ## API 与数据库契约
 
-- 最新 OpenAPI：`docs/reference/api/openapi.v1.4.0.json`（JSON 响应统一使用 camelCase）。
-- 所有非认证、非 Webhook 的 JSON 写接口要求 `Idempotency-Key`；上传接口同样校验并重放幂等响应。
-- 数据库迁移：`V001` 核心 schema、`V002` RLS、`V003` 本地身份与审批扩展、`V004` pgvector、`V005` 交付/质量/代码评审、`V006` 函数搜索路径加固。
+- 最新 OpenAPI：`docs/reference/api/openapi.v1.5.0.json`，JSON 响应统一 camelCase。
+- 非认证/非 Webhook 的 JSON 写接口要求 `Idempotency-Key`；上传接口在同一请求摘要下幂等重放。
+- 运行时数据库迁移唯一来源：`backend/forgecore-app/src/main/resources/db/migration/V001` 至 `V007`。
+- 应用运行账号必须非 Owner、非 SUPERUSER、非 BYPASSRLS；组织隔离由 PostgreSQL RLS + 应用层项目成员校验共同保证。
 
 ## 本地构建
 
@@ -41,6 +38,7 @@ mvn -f backend/pom.xml test
 ```cmd
 cd frontend/apps/console
 pnpm install
+pnpm generate:api
 pnpm typecheck
 pnpm test
 pnpm build
@@ -48,19 +46,24 @@ pnpm build
 
 ## 运行与集成配置
 
-主要配置位于 `backend/forgecore-app/src/main/resources/application.yml`，使用环境变量覆盖：
+主要配置位于 `backend/forgecore-app/src/main/resources/application.yml`：
 
 - `FORGECORE_DB_*`：PostgreSQL 连接。
 - `FORGECORE_BOOTSTRAP_*`：首个组织与管理员初始化。
 - `FORGECORE_TEMPORAL_CLIENT_ENABLED` / `FORGECORE_TEMPORAL_WORKER_ENABLED` / `FORGECORE_OUTBOX_ENABLED`：启用 Temporal 与 Outbox。
 - `TEMPORAL_TARGET`、`TEMPORAL_NAMESPACE`、`TEMPORAL_TASK_QUEUE`：Temporal 连接。
-- `FORGECORE_EXECUTOR_MODE`：`local`（Codex CLI 子进程）或 `k8s`（每个尝试一个隔离 Job）。
+- `FORGECORE_EXECUTOR_MODE`：`local`（Codex CLI 子进程）或 `k8s`（隔离 Job）。
 - `FORGECORE_OBJECT_STORAGE_TYPE`：`filesystem` 或 `s3`（MinIO/S3）。
 - `GITLAB_INSTANCE_URL`、`GITLAB_WEBHOOK_SECRET_REF`：GitLab 集成。
-- `FORGECORE_RELEASE_ADAPTER_ENABLED`：启用发布 Webhook 适配器。
+- `FORGECORE_APPROVAL_TIMEOUT_SCHEDULER_ENABLED`：审批超时升级调度器。
+- `FORGECORE_RELEASE_ADAPTER_ENABLED`：发布 Webhook 适配器。
 
-本地可启动 Compose 基线：`compose.dev.yaml`；生产/预发按 `infra/k8s/forgecore.yaml` 部署控制面。
+本地可启动 Compose 基线：`compose.dev.yaml`（PostgreSQL 使用带 pgvector 的 `pgvector/pgvector:pg16`）；生产/预发按 `infra/k8s/forgecore.yaml` 部署。
 
-## 验证说明
+## 验证与文档
 
-仓库测试包含真实嵌入式 PostgreSQL 16、真实本地 Git 仓库、Temporal 测试运行时和 HTTP Stub；具体通过数量与未在目标环境实测的外部系统见 `docs/implementation/Phase1_Status.md`。V004 的 pgvector 扩展需在装有 pgvector 的 PostgreSQL 镜像中验证。
+- 实施状态与自动化验证结果：`docs/implementation/Implementation_Status.md`
+- 逐模块完成度审计：`docs/implementation/Completion_Audit.md`
+- 文档地图：`docs/README.md`
+
+外部 Temporal/GitLab/Kubernetes/MinIO/Vault 与真实 pgvector 环境需在目标 staging 完成集成验收，详见完成度审计。

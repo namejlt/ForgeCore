@@ -1,0 +1,73 @@
+# ForgeCore V1.5 实施状态
+
+**日期**：2026-12-21
+**范围**：产品需求 V1.2 + 技术设计 V1.2 的可执行核心实现；最新契约为 OpenAPI V1.5。
+
+## 已实现范围
+
+| 范围 | 实现 |
+|---|---|
+| 身份与组织 | 本地 Argon2id、RS256 Access JWT、Refresh Cookie 原子轮换/撤销、管理员 Bootstrap；组织/部门/用户/角色/权限、用户禁用即撤销 Refresh Token、项目成员与项目角色 |
+| 项目与仓库 | 项目创建/详情/编辑/暂停/激活/归档、技术栈/构建配置/开发规范、默认质量规则；多 GitLab 仓库绑定、连通性检查/解绑、仓库凭据引用；部署环境 |
+| 需求与产物 | 五类需求、版本追加、分析运行、AI PRD 结果写入新版本、版本对比、终止、附件对象存储；12 类 Artifact Schema 校验、版本化、预览、对比、签名下载 URL |
+| Agent 与模型 | Provider/Model/Tool 目录、模型配置健康检查、Agent 版本发布、冒烟评估、输出 JSON Schema 校验、工具白名单与工具定义校验、模型用量记录；Codex CLI Runner |
+| SOP 与运行 | Vue Flow 2 设计器、节点编辑、图校验、条件边持久化与路由、草稿/发布、不可变快照；Temporal Workflow/Activity、DAG 拓扑、暂停/恢复/取消、打回返工、反馈注入、审批信号幂等、Outbox、运行 SSE |
+| 审批 | 七种动作、补充信息往返、升级、超时升级通知（不自动放行）、项目角色/指定审批人校验、审批详情/历史、G01 与需求状态联动 |
+| 质量与评审 | 默认阻断质量规则、规则/检查/限时豁免、测试用例与执行记录、质量报告、独立代码评审（实现人/评审人分离） |
+| 交付与发布 | GitLab MR/Pipeline/Webhook 去重、Pipeline 触发、G07/G08 门禁、测试/生产部署记录、验收、回滚、交付报告 |
+| 知识库 | 上传/原文下载、分块、全文检索、可选 pgvector 向量检索、Embedding Provider SPI、访问范围过滤、有效期、过期清理、重建索引 |
+| 治理 | 通知、追加式审计、模型用量记录、成本/吞吐分析、SSE 运行投影、模型供应商配置健康 |
+| 前端 | 14 个业务页面；Vue Flow SOP 设计器、需求附件/版本对比、项目配置/仓库检查、审批七动作、产物预览/对比、质量/交付/知识/审计页面；幂等请求与 401 刷新重试 |
+
+## 自动化验证结果
+
+### 后端
+
+执行：
+
+```cmd
+set JAVA_HOME=D:\sys\jdk21
+set PATH=D:\sys\jdk21\bin;D:\sys\maven\bin;%PATH%
+mvn -s D:\download\forgecore-maven-settings.xml -f backend/pom.xml clean test
+```
+
+结果：**36 个测试全部通过**（0 failures / 0 errors / 0 skipped）：
+
+- `forgecore-domain`：17 个测试，覆盖审批策略、Artifact/JSON Schema、知识分块、质量门禁、运行状态机、任务 DAG、SOP 图校验。
+- `forgecore-cli-runner`：5 个 Codex JSONL/CLI Runner 测试。
+- `forgecore-app`：14 个测试，其中：
+  - `DatabaseMigrationIntegrationTest`：真实嵌入式 PostgreSQL 16.16 执行 V001/V002/V003/V005/V006/V007，使用非 Owner、非 BYPASSRLS 运行账号验证 RLS（含需求附件与批注表）。
+  - `CoreFlowIntegrationTest`：真实 PostgreSQL + 文件对象存储 + 本地 Git 仓库，覆盖项目/组织/目录/Agent/SOP/需求/附件/产物/多仓库/审批超时/补充信息/代码评审/交付/Webhook/Pipeline/部署/回滚/报告/知识过期/治理/成本/用量/项目权限。
+  - `IdempotencyFilterIntegrationTest`：真实数据库验证 JSON 写请求幂等重放、哈希冲突和失败重试。
+  - `SopRunWorkflowImplTest`：Temporal 测试运行时验证打回回退和条件分支路由。
+  - GitLab HTTP、SecretResolver、S3/FS 存储、CLI Runner 清单、认证等单元测试。
+
+### 前端
+
+```cmd
+cd frontend/apps/console
+pnpm generate:api
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+结果：类型检查通过；Vitest **4 个测试通过**；Vite 生产构建通过。
+
+## 目标环境待验证项
+
+以下路径已实现代码和自动化替代验证，但当前开发机没有目标基础设施，不能声称已完成生产验收：
+
+- **V004 pgvector**：本地嵌入式 PostgreSQL 不包含 `vector` 扩展，需在带 pgvector 的 PostgreSQL 16 镜像中执行 V004 并测试向量检索。
+- **真实 Temporal 集群**：测试运行时已验证工作流逻辑；需验证 Worker 重启、Activity 重试、历史 Replay、Outbox 持久化和真实持久化存储。
+- **真实 GitLab**：REST/Webhook 已通过本地 HTTP 与真实数据库验证；需验证企业 GitLab 实例的 Project Access Token 权限、MR、Pipeline 和 Webhook 签名/Token。
+- **真实 Kubernetes**：Job 清单安全字段已测试；需验证 InCluster API、Runner ServiceAccount/RBAC、Pod 日志和网络白名单。
+- **真实 MinIO/S3**：Filesystem 已实测；需验证目标 MinIO/S3 endpoint、桶权限、生命周期和签名 URL。
+- **发布系统与 Secret Manager**：Webhook 发布适配器、`env:`/`file:` 已实现；`vault:`/`k8s:` 需企业 Secret 适配器，生产发布/回滚需在目标 DevOps 演练。
+
+## 受控差异
+
+- 首期使用本地账号过渡，OIDC/SSO 保留接入边界；不在本次本地环境配置企业 IdP。
+- Agent 首期认证 Codex CLI；其他模型/工具通过 Provider/Tool SPI 扩展。
+- 高复杂度循环、子流程和大规模并行按 PRD 3.2 暂不启用；当前支持 DAG、条件边路由、暂停/恢复/取消和审批回退。
+- 生产发布由 GitLab/现有 DevOps 系统执行；ForgeCore 负责门禁、审批、MR、状态投影与审计，不持有默认生产合并权限。

@@ -2,6 +2,7 @@ package com.forgecore.app.delivery;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.forgecore.app.gitlab.*;
+import com.forgecore.app.common.ApiMaps;
 import com.forgecore.app.persistence.TenantDatabase;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -70,6 +71,7 @@ public class DeliveryService {
       return findDelivery(jdbc, org, claim.deliveryId());
     });
   }
+  public DeliveryView triggerPipeline(UUID org, UUID user, UUID deliveryId, TriggerPipelineRequest request) { if (request == null || blank(request.ref())) throw new IllegalArgumentException("ref is required"); PipelineContext context = db.inTenant(org, jdbc -> { DeliveryView delivery = findDelivery(jdbc, org, deliveryId); Map<String,Object> repo = jdbc.queryForList("SELECT gitlab_instance_url, gitlab_project_id, credential_secret_ref FROM forgecore.fc_repository WHERE organization_id = ? AND id = ?", org, delivery.repositoryId()).stream().findFirst().orElseThrow(() -> new IllegalArgumentException("Repository not found")); return new PipelineContext(delivery, String.valueOf(repo.get("gitlab_instance_url")), ((Number) repo.get("gitlab_project_id")).longValue(), String.valueOf(repo.get("credential_secret_ref"))); }); GitLabPipeline pipeline = gitlab.triggerPipeline(context.instanceUrl(), context.gitlabProjectId(), context.secretRef(), request.ref(), request.variables() == null ? Map.of() : request.variables()); return db.inTenant(org, jdbc -> { jdbc.update("UPDATE forgecore.fc_delivery SET pipeline_id = ?, pipeline_url = ?, status = CASE WHEN status IN ('created','pr_open') THEN 'pipeline_running' ELSE status END, updated_at = now() WHERE organization_id = ? AND id = ?", pipeline.id(), pipeline.webUrl(), org, deliveryId); outbox(jdbc, org, deliveryId, "DeliveryPipelineTriggered", Map.of("deliveryId", deliveryId.toString(), "pipelineId", pipeline.id(), "ref", request.ref())); audit(jdbc, org, context.delivery().projectId(), user, "delivery.pipeline_triggered", "delivery", deliveryId, context.delivery().runId(), Map.of("pipelineId", pipeline.id())); return findDelivery(jdbc, org, deliveryId); }); }
   public DeploymentView deploy(UUID org, UUID user, UUID deliveryId, DeployRequest request) {
     if (request == null || request.environmentId() == null) throw new IllegalArgumentException("environmentId is required");
     DeployContext ctx = db.inTenant(org, jdbc -> {
@@ -112,6 +114,7 @@ public class DeliveryService {
       return findDelivery(jdbc, org, deliveryId);
     });
   }
+  public Map<String,Object> report(UUID org, UUID deliveryId) { return db.inTenant(org, jdbc -> { DeliveryView delivery = findDelivery(jdbc, org, deliveryId); List<DeploymentView> history = deployments(jdbc, org, deliveryId); List<Map<String,Object>> approvals = jdbc.queryForList("SELECT id, approval_code, approval_type, status, decision, approver_user_id, decided_at FROM forgecore.fc_approval WHERE organization_id = ? AND (delivery_id = ? OR run_id = ?) ORDER BY created_at", org, deliveryId, delivery.runId()); Map<String,Object> report = new LinkedHashMap<>(); report.put("delivery", delivery); report.put("deployments", history); report.put("approvals", ApiMaps.camel(approvals)); report.put("readyForAcceptance", Set.of("ready_for_acceptance","accepted","release_pending","deployed","rolled_back").contains(delivery.status())); report.put("productionReleaseApproved", delivery.releaseApproved()); report.put("generatedAt", java.time.Instant.now()); return report; }); }
   public DeliveryView accept(UUID org, UUID user, UUID deliveryId) { return db.inTenant(org, jdbc -> { DeliveryView d = findDelivery(jdbc, org, deliveryId); if (!Set.of("ready_for_acceptance","deployed").contains(d.status())) throw new IllegalArgumentException("Delivery is not ready for G07 acceptance"); int updated = jdbc.update("UPDATE forgecore.fc_delivery SET status = 'accepted', updated_at = now() WHERE organization_id = ? AND id = ? AND status IN ('ready_for_acceptance','deployed')", org, deliveryId); if (updated == 0) throw new IllegalStateException("Delivery changed concurrently"); outbox(jdbc, org, deliveryId, "DeliveryAccepted", Map.of("deliveryId", deliveryId.toString())); audit(jdbc, org, d.projectId(), user, "delivery.accepted", "delivery", deliveryId, d.runId(), Map.of()); return findDelivery(jdbc, org, deliveryId); }); }
   public DeploymentView rollback(UUID org, UUID user, UUID deliveryId) {
     RollbackContext ctx = db.inTenant(org, jdbc -> { DeliveryView d = findDelivery(jdbc, org, deliveryId); if (!"deployed".equals(d.status())) throw new IllegalArgumentException("Only deployed deliveries can be rolled back"); DeploymentView last = deployments(jdbc, org, deliveryId).stream().filter(x -> "succeeded".equals(x.status())).findFirst().orElseThrow(() -> new IllegalArgumentException("No successful deployment to roll back from")); UUID id = UUID.randomUUID(); jdbc.update("INSERT INTO forgecore.fc_deployment_record(id, organization_id, project_id, delivery_id, environment_id, status, rollback_of, created_by) VALUES (?, ?, ?, ?, ?, 'requested', ?, ?)", id, org, d.projectId(), deliveryId, last.environmentId(), last.id(), user); return new RollbackContext(id, d, last, findEnvironment(jdbc, org, last.environmentId())); });
@@ -151,6 +154,7 @@ public class DeliveryService {
   private void outbox(JdbcTemplate jdbc, UUID org, UUID aggregate, String type, Map<String,Object> payload) { jdbc.update("INSERT INTO forgecore.fc_outbox_event(id, organization_id, aggregate_type, aggregate_id, event_type, payload) VALUES (?, ?, 'delivery', ?, ?, ?::jsonb)", UUID.randomUUID(), org, aggregate, type, write(payload)); }
   private void audit(JdbcTemplate jdbc, UUID org, UUID project, UUID user, String action, String type, UUID id, UUID runId, Map<String,Object> metadata) { jdbc.update("INSERT INTO forgecore.fc_audit_event(organization_id, project_id, actor_type, actor_id, action, resource_type, resource_id, run_id, metadata) VALUES (?, ?, 'user', ?, ?, ?, ?, ?, ?::jsonb)", org, project, user, action, type, id, runId, write(metadata)); }
   private static boolean blank(String value) { return value == null || value.isBlank(); }
+  private record PipelineContext(DeliveryView delivery, String instanceUrl, long gitlabProjectId, String secretRef) {}
   private record CreateContext(UUID projectId, String instanceUrl, long gitlabProjectId, String secretRef) {}
   private record Claim(UUID deliveryId, CreateContext context, boolean claimed) {}
   private record DeployContext(UUID deploymentId, DeliveryView delivery, EnvironmentView environment) {}
@@ -161,6 +165,7 @@ public class DeliveryService {
   public record EnvironmentRequest(UUID projectId, String environmentCode, String name, String environmentType, String deploymentTarget, String secretRef, Map<String,Object> policy) {}
   public record CreateDelivery(UUID runId, UUID repositoryId, String sourceBranch, String targetBranch, String title, String description, Boolean createMergeRequest) {}
   public record DeployRequest(UUID environmentId, String versionTag) {}
+  public record TriggerPipelineRequest(String ref, Map<String,String> variables) {}
   public record ReleaseApprovalRequest(boolean approved, String comment) {}
   public record CompleteDeployment(String status, String externalId, String message) {}
 }

@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController @RequestMapping("/api/v1")
 public class WorkflowController {
   private final WorkflowService service; public WorkflowController(WorkflowService service) { this.service = service; }
+  @GetMapping("/workflows/templates") @PreAuthorize("isAuthenticated()") public List<Map<String,Object>> templates() { return service.templates(); }
   @GetMapping("/workflows") public List<Map<String,Object>> list(@AuthenticationPrincipal Jwt jwt, Authentication auth) { return service.listVisible(CurrentOrganization.require(auth), UUID.fromString(jwt.getSubject()), CurrentOrganization.isAdmin(jwt)); }
   @PostMapping("/workflows") @PreAuthorize("@projectAccess.isAdmin(authentication) or (#request.projectId() != null and @projectAccess.can(authentication,#request.projectId()))") public Map<String,Object> create(@AuthenticationPrincipal Jwt jwt, Authentication auth, @Valid @RequestBody WorkflowService.CreateWorkflow request) { return service.create(CurrentOrganization.require(auth), UUID.fromString(jwt.getSubject()), request); }
   @GetMapping("/workflows/{workflowId}/versions") @PreAuthorize("@projectAccess.canWorkflow(authentication,#workflowId)") public List<Map<String,Object>> versions(@PathVariable UUID workflowId, Authentication auth) { return service.versions(CurrentOrganization.require(auth), workflowId); }
