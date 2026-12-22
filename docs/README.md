@@ -13,6 +13,7 @@
 | 实施状态 | [implementation/Implementation_Status.md](implementation/Implementation_Status.md) | 当前已实现范围、自动化测试结果与目标环境前提 |
 | 完成度审计 | [implementation/Completion_Audit.md](implementation/Completion_Audit.md) | 按 M01–M16 对照需求的实现证据、外部待验证项和受控延期项 |
 | 本地运行与 DeepSeek Harness 接入手册 | [operations/Local_Runbook.md](operations/Local_Runbook.md) | 本地 PostgreSQL、API、Agent CLI、端到端流程与故障排查 |
+| 系统使用手册 | [operations/System_User_Manual.md](operations/System_User_Manual.md) | 登录、角色、各模块操作、标准需求开发流程与常见问题 |
 
 ## 权威顺序
 

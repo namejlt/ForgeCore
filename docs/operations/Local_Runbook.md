@@ -497,3 +497,4 @@ rmdir /s /q .forgecore-data
 - 技术设计：`docs/design/ForgeCore_Detailed_Technical_Design_v1.2.md`
 - OpenAPI：`docs/reference/api/openapi.v1.5.0.json`
 - 文档地图：`docs/README.md`
+- 系统使用手册：`docs/operations/System_User_Manual.md`
