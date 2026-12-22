@@ -26,7 +26,7 @@ public class ArtifactController {
     byte[] bytes; try { bytes = file.getBytes(); } catch (IOException ex) { throw new DomainValidationException("Invalid upload: " + ex.getMessage()); }
     Map<String,Object> meta; try { meta = metadata == null || metadata.isBlank() ? Map.of() : json.readValue(metadata, MAP); } catch (Exception ex) { throw new DomainValidationException("Invalid artifact metadata JSON"); }
     UUID org = CurrentOrganization.require(auth); UUID user = UUID.fromString(jwt.getSubject());
-    String hash = MultipartIdempotencyService.sha256((projectId + "|" + requirementId + "|" + runId + "|" + taskId + "|" + artifactType + "|" + artifactKey + "|" + name + "|" + contentType + "|" + metadata + "|" + sourceNodeKey + "|" + file.getOriginalFilename()).getBytes(StandardCharsets.UTF_8)) + ":" + MultipartIdempotencyService.sha256(bytes);
+    String hash = MultipartIdempotencyService.multipartHash(projectId + "|" + requirementId + "|" + runId + "|" + taskId + "|" + artifactType + "|" + artifactKey + "|" + name + "|" + contentType + "|" + metadata + "|" + sourceNodeKey + "|" + file.getOriginalFilename(), bytes);
     return idempotency.execute(org, user, "POST:/api/v1/artifacts", idempotencyKey, hash, ArtifactView.class, () -> service.create(org, user, projectId, requirementId, runId, taskId, artifactType, artifactKey, name, contentType, bytes, meta, sourceNodeKey));
   }
   @GetMapping("/{artifactId}/download-url") @PreAuthorize("@projectAccess.canArtifact(authentication,#artifactId)") public Map<String,String> downloadUrl(@PathVariable UUID artifactId, Authentication auth) { return Map.of("url", service.downloadUrl(CurrentOrganization.require(auth), artifactId), "expiresInSeconds", "300"); }

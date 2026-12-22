@@ -37,9 +37,9 @@ mvn -s D:\download\forgecore-maven-settings.xml -f backend/pom.xml clean test
 - `forgecore-cli-runner`：14 个测试，覆盖 Codex 与 DeepSeek Harness CLI 配置、JSONL 解析、结果聚合与错误归一化；其中 1 个真实 DSH 可选测试默认跳过。
 - `forgecore-app`：16 个测试，其中：
   - `DatabaseMigrationIntegrationTest`：真实嵌入式 PostgreSQL 16.16 执行 V001/V002/V003/V004/V005/V006/V007；V004 在无 pgvector 时验证文本模式降级，使用非 Owner、非 BYPASSRLS 运行账号验证 RLS（含需求附件与批注表）。
-  - `CoreFlowIntegrationTest`：真实 PostgreSQL + 文件对象存储 + 本地 Git 仓库，覆盖项目/组织/目录/Agent/SOP/需求/附件/产物/多仓库/审批超时/补充信息/代码评审/交付/Webhook/Pipeline/部署/回滚/报告/知识过期/治理/成本/用量/项目权限。
+  - `CoreFlowIntegrationTest`：真实 PostgreSQL + 文件对象存储 + 本地 Git 仓库，覆盖项目/组织/目录/Agent/SOP/需求/附件/产物/多仓库/审批超时/补充信息/代码评审/交付/Webhook/Pipeline/部署/回滚/报告/知识过期/治理/成本/用量/项目权限，并新增取消运行时清理待处理审批与节点执行的回归断言。
   - `IdempotencyFilterIntegrationTest`：真实数据库验证 JSON 写请求幂等重放、哈希冲突、失败重试和长 URI scope。
- - `OutboxDispatcherIntegrationTest`：验证 varchar 类型的 aggregate_id 可被领取并启动 Run。
+  - `OutboxDispatcherIntegrationTest`：验证 varchar 类型的 aggregate_id 可被领取并启动 Run。
   - `SopRunWorkflowImplTest`：Temporal 测试运行时验证打回回退和条件分支路由。
   - 新增 Tool Gateway、SOP 模板、工作流版本对比/回滚、运行投影对账、运行 SSE、组织/部门/用户管理、标注与需求附件测试断言。
   - GitLab HTTP、SecretResolver、S3/FS 存储、CLI Runner 清单、认证等单元测试。
@@ -54,7 +54,7 @@ pnpm test
 pnpm build
 ```
 
-结果：类型检查通过；Vitest **4 个测试通过**；Vite 生产构建通过；Node 26 下通过测试初始化文件兼容 localStorage。
+结果：类型检查通过；Vitest **7 个测试通过**（含登录提交、空响应 API 兼容、幂等头与状态标签测试）；Vite 生产构建通过；Node 26 下通过测试初始化文件兼容 localStorage 与 matchMedia。
 
 ## 目标环境待验证项
 
@@ -87,3 +87,17 @@ pnpm build
 - 真实端到端验证：本地 PostgreSQL 16.16、local profile、DeepSeek Harness CLI、本地 OpenAI 兼容网关、2 次模型调用、21056 total tokens、分析 PRD、G01/G05/G06、真实 Git 推送分支、7 个 `node:test` 用例通过、2 个 Artifact、Requirement Version 2、质量门禁 `PASS`、Run `completed`。
 - 可选真实集成测试 `DeepSeekHarnessLiveIntegrationTest` 在 `FORGECORE_DSH_LIVE_TEST=true` 时运行并通过 1 项；默认全量测试会跳过该项。
 - 本地运行与配置说明见 `docs/operations/Local_Runbook.md`。
+
+## 2026-12-22 真实浏览器验证与缺陷修复
+
+在 local profile、本地 PostgreSQL 16.16、DeepSeek Harness CLI、本地模型网关和真实 Chrome（Playwright Core）下完成完整浏览器验收：
+
+- 修复登录按钮点击无反应：登录表单补充 `:model="form"`，新增 `LoginView.spec.ts` 验证登录请求与路由跳转。
+- 修复多部分上传 500：`MultipartIdempotencyService.scope` 不再错误截取 64 位摘要；新增 64 位 `multipartHash`，避免 129 字符摘要超过 `varchar(128)`；需求附件、产物、知识库上传均通过真实浏览器验证。
+- 修复退出登录：`apiFetch` 支持 200/204 空响应体；前端登出先清理本地认证再跳转，并避免退出过程中重新挂载受保护页面触发 401。
+- 修复取消运行后审批残留：`RunService` 取消运行时关闭待处理/升级/待补充审批，并结束等待中的节点执行；集成测试与真实浏览器均验证无残留审批。
+- 修复冒烟评估凭据解析：`AgentEvaluationService` 在无显式 SecretRef 时回退到项目级 `agent_cli` 绑定；修复 `expires_at ^> now()` SQL 拼写；真实浏览器点击“冒烟评估”返回 `successRate=1`。
+- 修复工作流与项目过滤：需求分析、手动发起运行仅展示当前项目工作流并重置关联选择。
+- Agent 版本列表展示版本 ID，便于 SOP 节点绑定；测试环境补充 localStorage 与 matchMedia 兼容。
+- 真实浏览器验证通过：13 个主要页面巡检无 page error / console error；完整 DeepSeek Harness 需求开发闭环（分析与开发 Agent、G01/G05/QUALITY_GATE/G06、真实 Git 分支与 7 项 `npm test`、PRD/Test Report Artifact、Requirement Version 2、质量 PASS、Run completed）；Agent 冒烟评估；需求版本对比；质量豁免 BLOCK→PASS；运行暂停/恢复；审批补充信息/拒绝→blocked→恢复→新审批→通过；取消无残留审批；代码评审三种结论；项目暂停/激活；需求附件上传/删除；退出登录。
+- 自动化回归：后端 **47 tests（46 通过、1 个可选真实 DSH 测试默认跳过），0 failures / 0 errors**；前端 **7 tests 通过**，`typecheck` 与 `vite build` 通过。

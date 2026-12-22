@@ -14,7 +14,7 @@ public class MultipartIdempotencyService {
   public MultipartIdempotencyService(TenantDatabase db, ObjectMapper json) { this.db = db; this.json = json; }
   public <T> T execute(UUID org, UUID user, String operation, String key, String requestHash, Class<T> resultType, Supplier<T> action) {
     if (key == null || key.length() < 8 || key.length() > 200) throw new IllegalArgumentException("Idempotency-Key header is required and must be 8-200 characters");
-    String scope = operation + ":" + user; if (scope.length() > 120) scope = sha256(scope.getBytes(StandardCharsets.UTF_8)).substring(0, 120);
+    String scope = operation + ":" + user; if (scope.length() > 120) scope = sha256(scope.getBytes(StandardCharsets.UTF_8));
     Instant now = Instant.now(); String finalScope = scope;
     Claim claim = db.inTenant(org, jdbc -> {
       List<Stored> found = jdbc.query("SELECT id, request_hash, response_status, response_body::text AS response_body, status, expires_at FROM forgecore.fc_idempotency_record WHERE organization_id = ? AND scope = ? AND idempotency_key = ?", (rs, row) -> new Stored(rs.getObject("id", UUID.class), rs.getString("request_hash"), (Integer) rs.getObject("response_status"), rs.getString("response_body"), rs.getString("status"), rs.getTimestamp("expires_at").toInstant()), org, finalScope, key).stream().toList();
@@ -41,7 +41,7 @@ public class MultipartIdempotencyService {
       throw ex;
     } catch (Exception ex) { db.inTenant(org, jdbc -> { jdbc.update("UPDATE forgecore.fc_idempotency_record SET status = 'failed', updated_at = now() WHERE organization_id = ? AND scope = ? AND idempotency_key = ?", org, finalScope, key); return null; }); throw new IllegalStateException(ex); }
   }
-  public static String sha256(byte[] value) { try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value)); } catch (Exception ex) { throw new IllegalStateException(ex); } }
+  public static String multipartHash(String context, byte[] bytes) { return sha256((sha256(context.getBytes(StandardCharsets.UTF_8)) + ":" + sha256(bytes)).getBytes(StandardCharsets.UTF_8)); } public static String sha256(byte[] value) { try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value)); } catch (Exception ex) { throw new IllegalStateException(ex); } }
   private record Stored(UUID id, String requestHash, Integer responseStatus, String responseBody, String status, Instant expiresAt) {}
   private record Claim(Stored stored, boolean claimed) {}
 }

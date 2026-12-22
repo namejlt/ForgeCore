@@ -116,7 +116,7 @@ listen_addresses = 127.0.0.1
 
 ```cmd
 set JAVA_HOME=D:\sys\jdk21
-set PATH=D:\sys\jdk21\bin;D:\sys\maven\bin;C:\Users\Administrator\.codex\tmp\arg0-windows\codex-arg0wjMvYD;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\libheif\libheif\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\jxrlib\jxrlib\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\poppler\Library\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\tectonic;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\override;C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0\;C:\Windows\System32\OpenSSH\;C:\Program Files (x86)\dotnet\;D:\Program Files\Git\cmd;D:\sys\hugo;C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin;D:\Program Files\magpie;C:\Users\Administrator\AppData\Local\Author Software\nvm;C:\Users\Administrator\AppData\Local\Author Software\nvm\.nodejs;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell;C:\Users\Administrator\AppData\Local\Microsoft\WindowsApps;D:\Program Files\JetBrains\IntelliJ IDEA 2026.2.3\bin;D:\sys\java\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\fallback;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\git\cmd;C:\Users\Administrator\AppData\Local\OpenAI\Codex\bin\b76c72f931d2fdf4;C:\Users\Administrator\AppData\Local\OpenAI\Codex\bin\d548e7a364c983ca
+set PATH=D:\sys\jdk21\bin;D:\sys\maven\bin;%PATH%
 mvn -s D:\download\forgecore-maven-settings.xml -f backend\pom.xml clean test
 mvn -s D:\download\forgecore-maven-settings.xml -f backend\pom.xml -pl forgecore-app -am package -DskipTests
 ```
@@ -164,7 +164,7 @@ curl.exe -s http://127.0.0.1:8080/api/v1/health
 ## 6. 启动前端控制台
 
 ```cmd
-set PATH=D:\sys\node;C:\Users\Administrator\.codex\tmp\arg0-windows\codex-arg0wjMvYD;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\libheif\libheif\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\jxrlib\jxrlib\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\poppler\Library\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\tectonic;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\override;C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0\;C:\Windows\System32\OpenSSH\;C:\Program Files (x86)\dotnet\;D:\Program Files\Git\cmd;D:\sys\hugo;C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin;D:\Program Files\magpie;C:\Users\Administrator\AppData\Local\Author Software\nvm;C:\Users\Administrator\AppData\Local\Author Software\nvm\.nodejs;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell;C:\Users\Administrator\AppData\Local\Microsoft\WindowsApps;D:\Program Files\JetBrains\IntelliJ IDEA 2026.2.3\bin;D:\sys\java\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\fallback;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\git\cmd;C:\Users\Administrator\AppData\Local\OpenAI\Codex\bin\b76c72f931d2fdf4;C:\Users\Administrator\AppData\Local\OpenAI\Codex\bin\d548e7a364c983ca
+set PATH=D:\sys\node;%PATH%
 cd frontend\apps\console
 pnpm install
 pnpm generate:api
@@ -421,13 +421,33 @@ Spring Boot 4 使用模块化自动配置，必须保留 `spring-boot-starter-fl
 
 Node 26 下 jsdom 与 Node 内置 localStorage 可能冲突。仓库已通过 `frontend/apps/console/src/test/setup.ts` 注入内存 Storage，运行 `pnpm test` 应通过。
 
+### 9.7 登录按钮点击无反应
+
+旧版登录表单未向 `a-form` 绑定 `:model`，Ant Design Vue 不会触发表单校验与 `finish` 事件，点击登录不会发出请求。当前版本已绑定 `:model="form"`，并新增 `LoginView.spec.ts` 验证登录请求与路由跳转。若本地仍出现该现象，请确认前端已重新构建或开发服务器已热更新。
+
+### 9.8 多部分上传返回 500
+
+多部分上传的幂等哈希旧实现存在两处问题：对 64 位 SHA-256 结果错误执行 `substring(0,120)`；以及使用“64 位摘要 + 冒号 + 64 位摘要”共 129 字符，超过 `fc_idempotency_record.request_hash varchar(128)`。当前版本改用单一 64 位 `MultipartIdempotencyService.multipartHash`，并覆盖长 URI 与 64 位摘要长度回归测试。
+
+### 9.9 退出登录后未跳转或出现 401
+
+`POST /api/v1/auth/logout` 成功时返回空响应体。旧版 `apiFetch` 直接调用 `response.json()` 抛错，导致路由跳转被中断；同时清除认证状态后受保护页面会在退出过程中被重新挂载并发出未授权请求。当前版本已让 `apiFetch` 兼容 200/204 空响应，登出逻辑始终清理本地 Token，并在退出期间保持 Shell 挂载直到跳转到 `/login`，浏览器验证无 401 控制台错误。
+
+### 9.10 取消运行后审批仍停留在待处理
+
+取消运行旧实现只更新运行状态，未关闭关联的待处理审批与等待中的节点执行。当前版本在 `RunService` 取消运行时将 `pending`、`escalated`、`information_required` 审批标记为 `cancelled`，并同步结束等待审批/运行中的节点执行；`CoreFlowIntegrationTest` 已覆盖该回归。
+
+### 9.11 冒烟评估提示缺凭据
+
+`AgentEvaluationService` 在 Agent 版本未显式设置 `credentialSecretRef` 时，会先查询全局 `agent_cli` 绑定，再回退到 Agent 所属项目的项目级 `agent_cli` 绑定。旧实现存在 `expires_at ^> now()` 的 SQL 拼写错误，当前已修复为 `expires_at > now()`，并通过真实浏览器完成 DeepSeek Harness 冒烟评估（successRate=1）。
+
 ## 10. 本地自动化验证结果
 
 ### 10.1 后端测试
 
 ```cmd
 set JAVA_HOME=D:\sys\jdk21
-set PATH=D:\sys\jdk21\bin;D:\sys\maven\bin;C:\Users\Administrator\.codex\tmp\arg0-windows\codex-arg0wjMvYD;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\libheif\libheif\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\jxrlib\jxrlib\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\poppler\Library\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\tectonic;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\override;C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0\;C:\Windows\System32\OpenSSH\;C:\Program Files (x86)\dotnet\;D:\Program Files\Git\cmd;D:\sys\hugo;C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin;D:\Program Files\magpie;C:\Users\Administrator\AppData\Local\Author Software\nvm;C:\Users\Administrator\AppData\Local\Author Software\nvm\.nodejs;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell;C:\Users\Administrator\AppData\Local\Microsoft\WindowsApps;D:\Program Files\JetBrains\IntelliJ IDEA 2026.2.3\bin;D:\sys\java\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\fallback;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\git\cmd;C:\Users\Administrator\AppData\Local\OpenAI\Codex\bin\b76c72f931d2fdf4;C:\Users\Administrator\AppData\Local\OpenAI\Codex\bin\d548e7a364c983ca
+set PATH=D:\sys\jdk21\bin;D:\sys\maven\bin;%PATH%
 mvn -s D:\download\forgecore-maven-settings.xml -f backend\pom.xml clean test
 ```
 
@@ -454,7 +474,7 @@ mvn.cmd -s D:\download\forgecore-maven-settings.xml test -Dtest=DeepSeekHarnessL
 ### 10.2 前端验证
 
 ```cmd
-set PATH=D:\sys\node;C:\Users\Administrator\.codex\tmp\arg0-windows\codex-arg0wjMvYD;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\libheif\libheif\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\jxrlib\jxrlib\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\poppler\Library\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\tectonic;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\override;C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0\;C:\Windows\System32\OpenSSH\;C:\Program Files (x86)\dotnet\;D:\Program Files\Git\cmd;D:\sys\hugo;C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin;D:\Program Files\magpie;C:\Users\Administrator\AppData\Local\Author Software\nvm;C:\Users\Administrator\AppData\Local\Author Software\nvm\.nodejs;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell;C:\Users\Administrator\AppData\Local\Microsoft\WindowsApps;D:\Program Files\JetBrains\IntelliJ IDEA 2026.2.3\bin;D:\sys\java\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\fallback;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin;C:\Users\Administrator\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\git\cmd;C:\Users\Administrator\AppData\Local\OpenAI\Codex\bin\b76c72f931d2fdf4;C:\Users\Administrator\AppData\Local\OpenAI\Codex\bin\d548e7a364c983ca
+set PATH=D:\sys\node;%PATH%
 cd frontend\apps\console
 pnpm generate:api
 pnpm typecheck
@@ -462,7 +482,7 @@ pnpm test
 pnpm build
 ```
 
-结果：类型检查通过，Vitest 4 个测试通过，Vite 生产构建通过。Vite 对 ant-design-vue 大 chunk 的警告不是构建失败。
+结果：类型检查通过，Vitest **7 个测试通过**（覆盖登录提交、空响应 API 兼容、幂等请求头与状态标签等），Vite 生产构建通过。Vite 对 ant-design-vue 大 chunk 的警告不是构建失败。
 
 ### 10.3 端到端真实验证
 
@@ -478,6 +498,23 @@ pnpm build
 - 用量与治理：2 次 `deepseek-harness` 模型调用，21056 total tokens，审计事件完整。
 
 运行产物位于 `.forgecore-data/`，已被 `.gitignore` 排除，不作为源码提交。
+
+### 10.4 真实浏览器回归验证
+
+2026-12-22 使用真实 Chrome（Playwright Core 驱动，非 Mock 浏览器）完成以下验证，页面异常与控制台错误均为 0：
+
+- 13 个主要页面巡检：工作台、项目、需求、产物、Agent、SOP、运行、审批、质量、评审、交付、知识库、审计。
+- 登录页真实输入并点击“登录”：`POST /api/v1/auth/login` 返回 200，写入 `forgecore.accessToken` 并跳转 `/dashboard`；退出登录返回 `/login` 且清空本地 Token。
+- 完整需求开发闭环：需求创建 → 浏览器触发需求分析 → DeepSeek Harness 分析 Agent → G01 → 开发 Agent → 分支推送 → 重新克隆执行 `npm test`（7 项通过）→ 记录质量检查 → G05 → QUALITY_GATE → G06 → Run `completed`。
+- Agent 冒烟评估：项目级 DeepSeek Harness 凭据绑定生效，返回 `successRate=1`、1 个评估用例与 Token 用量。
+- 需求版本对比：`v1 → v2` 展示了 `prdMarkdown`、`prdJson` 等字段变化与校验和。
+- 质量豁免：记录阻断失败后报告为 `BLOCK`，在页面申请限时豁免后恢复 `PASS` 且 `waivedFailures` 递增。
+- 运行控制与审批：暂停/恢复、暂停后到达审批、`provide_information` 补充信息重新激活、`reject` 后运行 `blocked`、运行页恢复并生成新审批、`approve` 后运行 `completed`。
+- 取消运行：取消后运行状态为 `cancelled`，审批中心无残留待处理审批。
+- 独立代码评审：`changes_requested`、`rejected`、`approved` 三种结论均可提交并在列表展示。
+- 项目生命周期：暂停后状态为 `paused`，编辑激活后恢复 `active`。
+- 需求附件：上传后附件列表与 API 数量增加，删除后恢复原数量。
+- 本地产物与脚本证据保存于 `.forgecore-data/browser-final-part*-result.json`，该目录被 Git 忽略，不随仓库提交。
 
 ## 11. 本地产物清理
 

@@ -23,6 +23,14 @@ describe('api service', () => {
     expect(headers.get('Idempotency-Key')).toBeTruthy()
     expect(headers.get('Content-Type')).toBeNull()
   })
+  it('accepts empty successful responses', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 200 })))
+    await expect(apiFetch('/api/v1/auth/logout', { method: 'POST' })).resolves.toBeUndefined()
+  })
+  it('accepts 204 responses', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
+    await expect(apiFetch('/api/v1/auth/logout', { method: 'POST' })).resolves.toBeUndefined()
+  })
   it('maps problem responses to a typed ApiError', async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify({ code: 'PERMISSION_DENIED', detail: 'No access' }), { status: 403, headers: { 'Content-Type': 'application/problem+json' } })))
     await expect(apiFetch('/api/v1/projects')).rejects.toEqual(expect.objectContaining({ status: 403, code: 'PERMISSION_DENIED', message: 'No access' }))

@@ -11,3 +11,21 @@ function createStorage(): Storage {
 }
 Object.defineProperty(globalThis, "localStorage", { value: createStorage(), configurable: true })
 Object.defineProperty(globalThis, "sessionStorage", { value: createStorage(), configurable: true })
+
+if (!window.matchMedia) {
+ Object.defineProperty(window, "matchMedia", {
+ writable: true,
+ value: function (query: string) {
+ return {
+ matches: false,
+ media: query,
+ onchange: null,
+ addListener: function () {},
+ removeListener: function () {},
+ addEventListener: function () {},
+ removeEventListener: function () {},
+ dispatchEvent: function () { return false },
+ }
+ },
+ })
+}

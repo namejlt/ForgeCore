@@ -11,6 +11,6 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = body.accessToken; user.value = body.user
     localStorage.setItem('forgecore.accessToken', token.value); localStorage.setItem('forgecore.user', JSON.stringify(body.user))
   }
-  async function logout() { try { await apiFetch('/api/v1/auth/logout', { method: 'POST' }) } finally { token.value = ''; user.value = null; localStorage.removeItem('forgecore.accessToken'); localStorage.removeItem('forgecore.user') } }
+  async function logout() { try { await apiFetch('/api/v1/auth/logout', { method: 'POST' }) } catch { /* local logout must complete even if the API is unavailable */ } finally { token.value = ''; user.value = null; localStorage.removeItem('forgecore.accessToken'); localStorage.removeItem('forgecore.user') } }
   return { token, user, authenticated, login, logout }
 })

@@ -51,6 +51,10 @@ public class RunService {
       RunStatus to = switch (action) { case "pause" -> RunStateMachine.pause(from); case "resume" -> from == RunStatus.BLOCKED ? RunStateMachine.transition(from, RunStatus.RUNNING) : RunStateMachine.resume(from); case "cancel" -> RunStateMachine.cancel(from); default -> throw new IllegalArgumentException("Unknown run action " + action); };
       int updated = jdbc.update("UPDATE forgecore.fc_workflow_run SET status = ?, updated_at = now() WHERE organization_id = ? AND id = ? AND status = ?", to.name().toLowerCase(Locale.ROOT), org, runId, from.name().toLowerCase(Locale.ROOT));
       if (updated == 0) throw new IllegalStateException("Run status changed concurrently");
+      if ("cancel".equals(action)) {
+        jdbc.update("UPDATE forgecore.fc_approval SET status = 'cancelled', decision = 'cancel', comment = COALESCE(comment, 'Run cancelled'), decided_at = COALESCE(decided_at, now()) WHERE organization_id = ? AND run_id = ? AND status IN ('pending','escalated','information_required')", org, runId);
+        jdbc.update("UPDATE forgecore.fc_node_execution SET status = 'cancelled', completed_at = COALESCE(completed_at, now()), updated_at = now() WHERE organization_id = ? AND run_id = ? AND status IN ('pending','waiting_approval','running')", org, runId);
+      }
       UUID projectId = asUuid(current.get("project_id")); outbox(jdbc, org, runId, "Run" + action.substring(0, 1).toUpperCase(Locale.ROOT) + action.substring(1), Map.of("runId", runId.toString(), "status", to.name().toLowerCase(Locale.ROOT))); audit(jdbc, org, projectId, user, "run." + action, "run", runId, runId, Map.of("status", to.name().toLowerCase(Locale.ROOT)));
       return ApiMaps.camel(find(jdbc, org, runId, false));
     });

@@ -1,7 +1,7 @@
 # ForgeCore 完成度审计（V1.5）
 
 **审计日期**：2026-12-22
-**结论**：本地可开发、可测试的 V1.5 核心平台已完成并通过自动化回归，且已完成 DeepSeek Harness 本地真实需求开发端到端验证；目标环境连接器需要 staging 验收，受控范围外的能力已在 PRD 3.2 明确暂缓。
+**结论**：本地可开发、可测试的 V1.5 核心平台已完成并通过自动化回归；已使用真实 Chrome 完成登录、13 个主要页面巡检、完整 DeepSeek Harness 需求开发端到端流程、运行控制与审批、质量豁免、代码评审等真实浏览器验证。目标环境连接器需要 staging 验收，受控范围外的能力已在 PRD 3.2 明确暂缓。
 
 ## 需求矩阵
 
@@ -13,12 +13,12 @@
 | M04 产品设计与原型 | 结构化页面/原型 Artifact 类型、Schema 校验、对象存储、预览/版本/批注；Artifact 页面与通用 Annotation API | 结构化 Artifact 完成；高级设计编辑器不在首期范围 |
 | M05 UI 设计资产 | `ui_design_system`/`ui_page_impl` Artifact、HTML/JSON 预览、版本与访问权限 | 结构化资产完成；Figma 替代型工具明确不建设 |
 | M06 架构与开发任务 | 架构/数据库/OpenAPI/ERD/任务 Artifact 类型，任务 DAG 校验、任务产物查询、GitLab MR | 核心完成；DeepSeek Harness 已在本地真实仓库实现并推送；目标仓库质量仍需验收 |
-| M07 Agent 与模型 | 不可变 Agent 版本、发布、评估、输出 Schema 校验、Tool Gateway 授权/白名单/工具定义审计、确定性模型路由与用量成本；Temporal/CLI 测试 | 核心完成；DeepSeek Harness 与本地模型网关已实测；企业 Secret/模型供应商连通待 staging |
+| M07 Agent 与模型 | 不可变 Agent 版本、发布、项目级凭据冒烟评估、输出 Schema 校验、Tool Gateway 授权/白名单/工具定义审计、确定性模型路由与用量成本；Temporal/CLI 测试 | 核心完成；DeepSeek Harness 冒烟评估与完整执行已由浏览器实测；企业 Secret/模型供应商连通待 staging |
 | M08 SOP 设计器 | Vue Flow 2 画布、节点配置、条件边、图校验、SOP-01–04 模板、草稿/发布/回滚、版本详情、不可变快照；前端 build 与工作流测试 | 核心完成；循环/子流程/大规模并行按 PRD 3.2 暂缓 |
-| M09 运行与恢复 | Temporal Workflow/Activity、拓扑排序、条件路由、暂停/恢复/取消、审批回退、Outbox、运行 SSE、投影对账；Temporal 测试运行时 | 核心完成；LocalWorkflowStarter 本地模式已实测；真实 Temporal 持久化恢复待 staging |
+| M09 运行与恢复 | Temporal Workflow/Activity、拓扑排序、条件路由、暂停/恢复/取消、审批回退、取消清理待办审批、Outbox、运行 SSE、投影对账；Temporal 测试运行时 | 核心完成；LocalWorkflowStarter 暂停/恢复/取消与阻塞恢复已由浏览器实测；真实 Temporal 持久化恢复待 staging |
 | M10 前后端开发 | Codex CLI Java Runner、多仓库工作区、Git 提交/推送、Diff、Artifact、独立代码评审；CoreFlow 真实本地 Git | 核心完成；真实 DeepSeek Harness 本地已验证；真实 Codex/K8s 隔离待目标环境 |
-| M11 质量门禁 | 默认阻断规则、质量检查、限时豁免、测试用例/执行、门禁报告、质量页面 | 核心完成；本地 npm test 与质量检查闭环已实测；企业 CI 真实执行器待接入 |
-| M12 审批 | 七动作、补充信息往返、升级/超时升级、项目角色/指定审批人、详情/历史、幂等 Outbox；CoreFlow/Temporal 测试 | 核心完成；企业通知渠道待接入 |
+| M11 质量门禁 | 默认阻断规则、质量检查、限时豁免、测试用例/执行、门禁报告、质量页面 | 核心完成；本地 npm test、BLOCK→豁免→PASS 闭环已由浏览器实测；企业 CI 真实执行器待接入 |
+| M12 审批 | 七动作、补充信息往返、拒绝后阻塞与恢复生成新审批、升级/超时升级、项目角色/指定审批人、详情/历史、幂等 Outbox；CoreFlow/Temporal/浏览器验证 | 核心完成；企业通知渠道待接入 |
 | M13 交付与发布 | MR/Pipeline/Webhook、Pipeline 触发、G07/G08、部署/验收/回滚、交付报告、交付页面 | 核心完成；真实 GitLab/发布系统演练待 staging |
 | M14 知识库 | 上传/原文下载、分块、全文、向量 SPI、访问范围、有效期/过期清理、重建索引；CoreFlow 覆盖文本与过期 | 核心完成；V004 无 pgvector 文本降级已实测；向量检索待 PostgreSQL 扩展环境 |
 | M15 模型、工具与安全 | 模型/工具目录、Tool Gateway 授权审计、SecretRef 校验、GitLab REST/Webhook 去重、模型健康、工具白名单；无明文密钥 | 核心完成；Vault/K8s Secret 适配与真实 SSH/API 访问待企业环境 |
@@ -27,10 +27,25 @@
 ## 自动化回归证据
 
 - 后端 clean test：**47 tests（46 通过、1 个可选真实 DSH 测试默认跳过），0 failures，0 errors**。
-- 前端：**4 tests，typecheck pass，production build pass**。
+- 前端：**7 tests，typecheck pass，production build pass**。
 - 数据库：真实 PostgreSQL 16.16 迁移、RLS、非特权运行账号验证；V004 在无 pgvector 时验证文本模式降级，向量列仍需带 vector 扩展环境验收。
 - 工作流：Temporal 测试运行时验证审批回退和条件边分支。
 - 存储与 Git：真实文件系统对象存储、临时本地 Git 仓库、多仓库工作区、提交/推送验证；已完成 DeepSeek Harness 真实需求开发端到端流程。
+
+## 真实浏览器回归（2026-12-22）
+
+使用真实 Chrome + Playwright Core 验证并通过：
+
+- 13 个主要页面巡检（工作台、项目、需求、产物、Agent、SOP、运行、审批、质量、评审、交付、知识库、审计）无 page error / console error。
+- 登录按钮真实点击触发登录请求并进入工作台；退出登录返回登录页且清除本地 Token，无 401 控制台错误。
+- 完整 DeepSeek Harness 需求开发闭环：浏览器触发需求分析、G01、开发 Agent、真实 Git 分支推送、重新克隆执行 7 项 `npm test`、质量记录、G05、QUALITY_GATE、G06，Run 最终 `completed`。
+- Agent 冒烟评估使用项目级凭据绑定返回 successRate=1；需求版本对比显示字段变化与校验和。
+- 运行控制：暂停、恢复、取消可用；取消后无残留待处理审批。
+- 审批动作：`provide_information` → 补充信息重新激活 → `reject` 阻塞运行 → 运行页恢复 → 新审批 → `approve` 完成。
+- 质量豁免：阻断失败使报告 `BLOCK`，申请豁免后恢复 `PASS`。
+- 独立代码评审：`changes_requested`、`rejected`、`approved` 三种结论均成功；项目暂停/激活、需求附件上传/删除成功。
+
+本次浏览器验收发现并修复的问题：登录表单缺少 `:model`、多部分上传摘要超长与 scope 截断、登出空响应处理与 401 重挂载、取消运行遗留审批、冒烟评估项目级凭据回退及 SQL 拼写错误、工作流按项目过滤、Agent 版本 ID 展示。
 
 ## 发布阻断项（不是本地开发遗漏）
 

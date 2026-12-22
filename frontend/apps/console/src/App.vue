@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 const auth = useAuthStore(); const route = useRoute(); const router = useRouter()
-const showShell = computed(() => route.path !== '/login' && auth.authenticated)
+const showShell = computed(() => route.path !== '/login')
 const nav = [
   ['/dashboard','工作台'],['/projects','项目'],['/requirements','需求'],['/artifacts','产物'],
   ['/agents','Agent'],['/workflows','SOP 编排'],['/runs','运行'],['/approvals','审批'],

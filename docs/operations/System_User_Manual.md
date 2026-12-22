@@ -139,6 +139,7 @@
 - `sandboxMode` 支持 `read-only` 与 `workspace-write`；分析类 Agent 建议使用 `read-only`。
 - `effort` 可选 `low`、`medium`、`high`、`max`。
 - Agent 凭据绑定使用 `providerKind=deepseek-harness` 与 `secretRef=env:FORGECORE_DEEPSEEK_API_KEY`。
+- 冒烟评估与运行会优先使用 Agent 配置中的 `credentialSecretRef`；未配置时回退到当前项目或全局的 `agent_cli` 凭据绑定。
 - 模型 Provider、模型配置、工具定义与凭据绑定属于平台目录能力，本地可通过 API 完成配置，具体请求见 `docs/operations/Local_Runbook.md`。
 
 ### 6.3 Codex 执行配置
@@ -216,7 +217,7 @@ Agent 节点：
 
 - 暂停：仅运行中状态可用。
 - 恢复：暂停或阻塞状态可用。
-- 取消：未完成运行可用。
+- 取消：未完成运行可用；取消后对应待处理审批自动关闭，不会继续留在审批中心。
 
 常见运行状态：`queued`、`running`、`waiting_approval`、`paused`、`blocked`、`completed`、`failed`、`cancelled`。
 
@@ -313,11 +314,11 @@ Agent 节点：
 
 ### 17.1 无法登录
 
-检查组织编码、用户名、密码是否正确，以及后端健康检查是否返回 UP。
+检查组织编码、用户名、密码是否正确，以及后端健康检查是否返回 UP。点击“登录”后应看到请求发出并跳转工作台；若按钮无反应，请确认前端已加载最新构建或刷新开发服务器。
 
 ### 17.2 页面提示未授权或 401
 
-Access Token 过期后前端会尝试刷新；刷新失败时请重新登录。
+Access Token 过期后前端会尝试刷新；刷新失败时请重新登录。点击“退出”后系统应返回登录页并清除本地 Token；若旧版本出现退出后仍停留当前页，请刷新页面并使用最新前端版本。
 
 ### 17.3 需求分析或开发节点失败
 

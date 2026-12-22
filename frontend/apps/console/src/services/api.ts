@@ -29,7 +29,8 @@ export async function apiFetch<T = unknown>(path: string, options: ApiFetchOptio
   }
   if (!response.ok) throw await errorFrom(response, 'Request failed')
   if (response.status === 204) return undefined as T
-  return response.json() as Promise<T>
+  const text = await response.text()
+  return (text.length === 0 ? undefined : JSON.parse(text)) as T
 }
 export async function apiUpload<T>(path: string, form: FormData): Promise<T> {
   const headers = new Headers(); headers.set('Idempotency-Key', crypto.randomUUID())

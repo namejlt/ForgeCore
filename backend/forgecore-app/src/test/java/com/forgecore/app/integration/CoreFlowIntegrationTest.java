@@ -241,12 +241,20 @@ class CoreFlowIntegrationTest {
       String idemReplay = multipartIdempotency.execute(org, admin, "POST:/test/upload", "multipart-key-1", "hash-a", String.class, () -> { actionCalls.incrementAndGet(); return "changed"; });
       assertThat(idemFirst).isEqualTo("stored"); assertThat(idemReplay).isEqualTo("stored"); assertThat(actionCalls).hasValue(1);
       assertThatThrownBy(() -> multipartIdempotency.execute(org, admin, "POST:/test/upload", "multipart-key-1", "hash-b", String.class, () -> "other")).isInstanceOf(IdempotencyConflictException.class);
+ String longOperation = "POST:/api/v1/requirements/" + UUID.randomUUID() + "/attachments/long-scope-verification"; String longFirst = multipartIdempotency.execute(org, admin, longOperation, "multipart-long-1", "hash-long", String.class, () -> "long-stored"); String longReplay = multipartIdempotency.execute(org, admin, longOperation, "multipart-long-1", "hash-long", String.class, () -> "changed"); assertThat(longFirst).isEqualTo("long-stored"); assertThat(longReplay).isEqualTo("long-stored");
+ assertThat(MultipartIdempotencyService.multipartHash("context", new byte[] {1, 2, 3})).hasSize(64);
       GovernanceService governance = new GovernanceService(db);
       assertThat(governance.auditEvents(org, projectId, analysis.runId(), null, 100)).isNotEmpty();
       assertThat(governance.cost(org, projectId, null, null).totalCost()).isEqualByComparingTo("0.0123");
       assertThat(governance.throughput(org, projectId, null, null).statuses()).isNotEmpty();
 
       assertThat(jdbc.queryForObject("SELECT count(*) FROM forgecore.fc_workflow_run WHERE organization_id = ? AND project_id = ?", Integer.class, org, projectId)).isEqualTo(1);
+      UUID cancelledApprovalId = approvals.createPending(org, analysis.runId(), "approve", "G01", "business", 1);
+      runs.transition(org, admin, analysis.runId(), "cancel");
+      assertThat(runs.get(org, analysis.runId()).get("status")).isEqualTo("cancelled");
+      assertThat(approvals.pending(org, admin, false)).extracting(m -> m.get("id")).doesNotContain(cancelledApprovalId);
+      assertThat(jdbc.queryForObject("SELECT status FROM forgecore.fc_approval WHERE organization_id = ? AND id = ?", String.class, org, cancelledApprovalId)).isEqualTo("cancelled");
+      assertThat(jdbc.queryForObject("SELECT status FROM forgecore.fc_node_execution WHERE organization_id = ? AND run_id = ? AND node_key = 'approve'", String.class, org, analysis.runId())).isEqualTo("cancelled");
       UUID outsider = UUID.randomUUID(); jdbc.update("INSERT INTO forgecore.fc_user(id, organization_id, username, display_name, email, status) VALUES (?, ?, 'outsider', 'Outsider', 'outsider@test.local', 'active')", outsider, org);
       ProjectAccessService access = new ProjectAccessService(db);
       AbstractAuthenticationToken adminAuth = auth(org, admin, List.of("ADMIN")), memberAuth = auth(org, reviewer, List.of()), outsiderAuth = auth(org, outsider, List.of());
