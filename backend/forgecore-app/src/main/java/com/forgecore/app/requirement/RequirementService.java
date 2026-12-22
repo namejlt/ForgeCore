@@ -30,7 +30,7 @@ public class RequirementService {
       input.put("analysisProfile", blank(request.analysisProfile()) ? "standard_prd_analysis" : request.analysisProfile());
       input.put("constraints", request.constraints() == null ? Map.of() : request.constraints());
       input.put("rawInput", detail.currentVersion().rawInput());
-      input.put("requirementId", requirementId.toString());
+      input.put("requirementId", requirementId.toString()); input.put("prompt", "Requirement: " + detail.requirement().title() + " (" + detail.requirement().requirementKey() + ")\n" + (detail.currentVersion().rawInput().get("description") == null ? "Raw input: " + write(detail.currentVersion().rawInput()) : String.valueOf(detail.currentVersion().rawInput().get("description"))));
       Map<String,Object> run = runs.create(org, user, new RunService.CreateRun(detail.requirement().projectId(), request.workflowVersionId(), requirementId, "需求分析: " + detail.requirement().title(), input, List.of()));
       UUID runId = (UUID) run.get("id");
       jdbc.update("UPDATE forgecore.fc_requirement SET status = 'analyzing', updated_at = now() WHERE organization_id = ? AND id = ?", org, requirementId);

@@ -32,8 +32,8 @@ public class AgentService {
       Map<String,Object> agent = find(jdbc, org, agentId);
       String executorType = request.executorType() == null ? "cli" : request.executorType();
       Map<String,Object> config = request.executionConfig() == null ? Map.of() : request.executionConfig();
-      if ("cli".equals(executorType) && !"codex".equals(String.valueOf(config.getOrDefault("cliKind", "")))) throw new IllegalArgumentException("Only Codex CLI is certified in P0; set executionConfig.cliKind=codex");
-      String sandbox = String.valueOf(config.getOrDefault("codexSandboxMode", "workspace-write")); if (!Set.of("read-only","workspace-write").contains(sandbox)) throw new IllegalArgumentException("Unsafe codexSandboxMode");
+ if ("cli".equals(executorType) && !Set.of("codex","deepseek-harness","dsh").contains(String.valueOf(config.getOrDefault("cliKind", "")))) throw new IllegalArgumentException("executionConfig.cliKind must be codex or deepseek-harness");
+ String sandbox = String.valueOf(config.getOrDefault("sandboxMode", config.getOrDefault("codexSandboxMode", "workspace-write"))); if (!Set.of("read-only","workspace-write").contains(sandbox)) throw new IllegalArgumentException("Unsafe sandboxMode");
       Set<String> allowedTools = Set.of("git","file","shell","http","browser","database_readonly","mcp","ci","test","artifact"); if (request.toolAllowlist() != null) for (String tool : request.toolAllowlist()) if (!allowedTools.contains(tool)) throw new IllegalArgumentException("Unsupported tool allowlist entry: " + tool);
       if (request.modelConfigId() != null) {
         Integer modelCount = jdbc.queryForObject("SELECT count(*) FROM forgecore.fc_model_config WHERE organization_id = ? AND id = ?", Integer.class, org, request.modelConfigId());

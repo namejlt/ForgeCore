@@ -16,7 +16,7 @@ public final class CliProcessRunner {
     try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
       Future<?> outFuture = pool.submit(() -> { try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) { String line; while ((line = reader.readLine()) != null) sink.accept(parser.apply(line)); } catch (IOException ignored) {} });
       Future<?> errFuture = pool.submit(() -> { try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8))) { String line; while ((line = reader.readLine()) != null) if (stderr.length() < 64_000) stderr.append(line).append(System.lineSeparator()); } catch (IOException ignored) {} });
-      if (stdin != null) { try (OutputStream os = process.getOutputStream()) { os.write(stdin.getBytes(StandardCharsets.UTF_8)); } }
+      String actualStdin = stdin != null ? stdin : command.stdin(); if (actualStdin != null) { try (OutputStream os = process.getOutputStream()) { os.write(actualStdin.getBytes(StandardCharsets.UTF_8)); } }
       boolean finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
       if (!finished) { process.destroy(); if (!process.waitFor(2, TimeUnit.SECONDS)) process.destroyForcibly(); }
       try { outFuture.get(2, TimeUnit.SECONDS); } catch (Exception ignored) {}

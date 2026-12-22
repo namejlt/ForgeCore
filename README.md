@@ -2,7 +2,7 @@
 
 ForgeCore 是公司内网私有化部署的企业级 AI 研发流水线平台。本仓库采用 Monorepo 管理：
 
-- `backend/`：Java 21、Spring Boot 4.2、Spring Security、Spring JDBC、Flyway、Temporal SDK、Codex CLI Runner。
+- `backend/`：Java 21、Spring Boot 4.2、Spring Security、Spring JDBC、Flyway、Temporal SDK、LocalWorkflowStarter、Codex CLI 与 DeepSeek Harness CLI Runner。
 - `frontend/`：Vue 3.5、TypeScript、Vite、Pinia、TanStack Vue Query、Ant Design Vue、Vue Flow 2。
 - `docs/`：产品需求、详细技术设计、OpenAPI 契约、实施状态与完成度审计。
 - `infra/`：Docker Compose、Kubernetes 与数据库角色初始化基线。
@@ -12,8 +12,8 @@ ForgeCore 是公司内网私有化部署的企业级 AI 研发流水线平台。
 - 身份与治理：本地 Argon2id 账号、RS256 JWT、Refresh Token 原子轮换/撤销、管理员 Bootstrap、组织/部门/用户/角色/权限、项目成员角色与用户禁用。
 - 项目与仓库：项目创建、编辑、暂停/激活/归档、技术栈与开发规范、多 GitLab 仓库绑定、连通性检查/解绑、环境元数据。
 - 需求与产物：产品/功能/缺陷/技术债/变更需求、版本化分析结果、PRD/验收标准/待确认问题、版本对比、终止、附件、12 类 Artifact Schema 校验、对象存储、预览与对比。
-- Agent 与模型：Provider/Model/Tool 目录、Agent 不可变版本、发布、冒烟评估、输出 Schema 校验、工具白名单与定义检查、模型用量记录；Codex CLI Java 原生 Runner。
-- SOP 与运行：Vue Flow 2 可视化设计器、节点配置、图校验、条件边路由、草稿/发布、不可变快照、Temporal Workflow/Activity、暂停/恢复/取消、审批回退、返工反馈、Outbox Dispatcher、运行 SSE 状态流。
+- Agent 与模型：Provider/Model/Tool 目录、Agent 不可变版本、发布、冒烟评估、输出 Schema 校验、工具白名单与定义检查、模型用量记录；Codex CLI 与 DeepSeek Harness CLI Java 原生 Runner；DeepSeek Harness 支持独立 DSH_HOME、JSONL 事件解析、token 汇总与错误归一化。
+- SOP 与运行：Vue Flow 2 可视化设计器、节点配置、图校验、条件边路由、草稿/发布、不可变快照、Temporal Workflow/Activity、暂停/恢复/取消、审批回退、返工反馈、Outbox Dispatcher、运行 SSE 状态流；本地模式通过 LocalWorkflowStarter + Outbox 独立运行。
 - 审批与质量：7 种审批动作、补充信息往返、超时升级（不自动放行）、角色与指定审批人校验、审批详情/历史；质量规则、检查、限时豁免、测试用例/执行、质量报告、独立代码评审。
 - 交付与知识：GitLab MR/Pipeline/Webhook 去重、测试环境部署、验收、G08 发布审批、回滚、交付报告；知识文档上传/原文下载、分块、全文/向量 SPI、访问范围过滤、有效期与过期清理、重建索引。
 - Tool Gateway：工具定义/白名单授权与审计；模型供应商配置健康检查。
@@ -53,7 +53,7 @@ pnpm build
 - `FORGECORE_BOOTSTRAP_*`：首个组织与管理员初始化。
 - `FORGECORE_TEMPORAL_CLIENT_ENABLED` / `FORGECORE_TEMPORAL_WORKER_ENABLED` / `FORGECORE_OUTBOX_ENABLED`：启用 Temporal 与 Outbox。
 - `TEMPORAL_TARGET`、`TEMPORAL_NAMESPACE`、`TEMPORAL_TASK_QUEUE`：Temporal 连接。
-- `FORGECORE_EXECUTOR_MODE`：`local`（Codex CLI 子进程）或 `k8s`（隔离 Job）。
+- `FORGECORE_EXECUTOR_MODE`：`local`（Codex CLI 或 DeepSeek Harness CLI 子进程）或 `k8s`（隔离 Job）；本地模式另见 `FORGECORE_LOCAL_RUNTIME_ENABLED`、`FORGECORE_DEEPSEEK_BINARY`、`FORGECORE_DEEPSEEK_BASE_URL`、`FORGECORE_DEEPSEEK_API_KEY`。
 - `FORGECORE_OBJECT_STORAGE_TYPE`：`filesystem` 或 `s3`（MinIO/S3）。
 - `GITLAB_INSTANCE_URL`、`GITLAB_WEBHOOK_SECRET_REF`：GitLab 集成。
 - `FORGECORE_APPROVAL_TIMEOUT_SCHEDULER_ENABLED`：审批超时升级调度器。

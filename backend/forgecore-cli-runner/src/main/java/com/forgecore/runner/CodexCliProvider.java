@@ -20,10 +20,12 @@ public final class CodexCliProvider implements AgentCliProvider {
     try { if (invocation.privateHome() != null) Files.createDirectories(invocation.privateHome()); } catch (IOException ex) { throw new IllegalStateException("Cannot create Codex private home", ex); }
     String binary = blank(invocation.binary()) ? "codex" : invocation.binary();
     String sandbox = blank(invocation.sandboxMode()) ? "workspace-write" : invocation.sandboxMode();
-    List<String> argv = new ArrayList<>(List.of(binary, "exec", "--json", "--sandbox", sandbox));
+    List<String> argv = new ArrayList<>(List.of(binary, "exec", "--json", "--sandbox", sandbox, "-c", "approval_policy=" + quote("never")));
     if (!blank(invocation.model())) { argv.add("--model"); argv.add(invocation.model()); }
     if (!blank(invocation.effort())) { argv.add("-c"); argv.add("model_reasoning_effort=" + quote(invocation.effort())); }
     if (!blank(invocation.systemPrompt())) { argv.add("-c"); argv.add("developer_instructions=" + quote(invocation.systemPrompt())); }
+    String baseUrl = invocation.environment().get("OPENAI_BASE_URL"); if (!blank(baseUrl)) { argv.add("-c"); argv.add("openai_base_url=" + quote(baseUrl)); }
+    String catalog = invocation.environment().get("FORGECORE_CODEX_MODEL_CATALOG"); if (!blank(catalog)) { argv.add("-c"); argv.add("model_catalog_json=" + quote(catalog)); }
     for (McpServerConfig server : invocation.mcpServers()) {
       if (!blank(server.url())) { argv.add("-c"); argv.add("mcp_servers." + safeId(server.id()) + ".url=" + quote(server.url())); }
     }
@@ -32,7 +34,7 @@ public final class CodexCliProvider implements AgentCliProvider {
     Map<String,String> env = new LinkedHashMap<>(invocation.environment());
     env.put("GIT_TERMINAL_PROMPT", "0");
     if (invocation.privateHome() != null) env.put("CODEX_HOME", invocation.privateHome().toAbsolutePath().toString());
-    if (!blank(invocation.apiKey())) env.put("CODEX_API_KEY", invocation.apiKey());
+    if (!blank(invocation.apiKey())) { env.put("CODEX_API_KEY", invocation.apiKey()); env.put("OPENAI_API_KEY", invocation.apiKey()); }
     return new PreparedCommand(argv, env, invocation.workspace(), invocation.privateHome());
   }
   @Override public List<CliEvent> parse(String line) { return List.of(parser.parse(line)); }

@@ -50,6 +50,13 @@ class IdempotencyFilterIntegrationTest {
         assertThatThrownBy(() -> invoke(filter, "{\"retry\":true}", "retry-12345678", flaky)).isInstanceOf(ServletException.class);
         MockHttpServletResponse retried = invoke(filter, "{\"retry\":true}", "retry-12345678", flaky);
         assertThat(retried.getStatus()).isEqualTo(200); assertThat(retried.getContentAsString()).isEqualTo("{\"retried\":true}"); assertThat(failedOnce).hasValue(2);
+ AtomicInteger longCalls = new AtomicInteger();
+ FilterChain longChain = (request, response) -> { longCalls.incrementAndGet(); jakarta.servlet.http.HttpServletResponse out = (jakarta.servlet.http.HttpServletResponse) response; out.setStatus(200); out.getWriter().write("{\"long\":true}"); };
+ MockHttpServletRequest longRequest = new MockHttpServletRequest("POST", "/api/v1/agents/11111111-1111-1111-1111-111111111111/versions/22222222-2222-2222-2222-222222222222/publish");
+ longRequest.setContentType("application/json"); longRequest.setContent("{}".getBytes(StandardCharsets.UTF_8)); longRequest.addHeader("Idempotency-Key", "long-key-12345678");
+ MockHttpServletResponse longResponse = new MockHttpServletResponse();
+ filter.invoke(longRequest, longResponse, longChain);
+ assertThat(longResponse.getStatus()).isEqualTo(200); assertThat(longCalls).hasValue(1);
       } finally { SecurityContextHolder.clearContext(); }
     }
   }

@@ -9,3 +9,7 @@ frontend/.pnpm-store/
 *.log
 .env
 .env.local
+
+# Local runtime data and logs
+.forgecore-data/
+compile-local.log

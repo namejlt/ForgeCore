@@ -1,6 +1,6 @@
 # ForgeCore V1.5 实施状态
 
-**日期**：2026-12-21
+**日期**：2026-12-22
 **范围**：产品需求 V1.2 + 技术设计 V1.2 的可执行核心实现；最新契约为 OpenAPI V1.5。
 
 ## 已实现范围
@@ -31,14 +31,15 @@ set PATH=D:\sys\jdk21\bin;D:\sys\maven\bin;%PATH%
 mvn -s D:\download\forgecore-maven-settings.xml -f backend/pom.xml clean test
 ```
 
-结果：**37 个测试全部通过**（0 failures / 0 errors / 0 skipped）：
+结果：**47 个测试（46 通过、1 个可选真实 DSH 测试默认跳过）**，0 failures / 0 errors：
 
 - `forgecore-domain`：17 个测试，覆盖审批策略、Artifact/JSON Schema、知识分块、质量门禁、运行状态机、任务 DAG、SOP 图校验。
-- `forgecore-cli-runner`：5 个 Codex JSONL/CLI Runner 测试。
-- `forgecore-app`：14 个测试，其中：
-  - `DatabaseMigrationIntegrationTest`：真实嵌入式 PostgreSQL 16.16 执行 V001/V002/V003/V005/V006/V007，使用非 Owner、非 BYPASSRLS 运行账号验证 RLS（含需求附件与批注表）。
+- `forgecore-cli-runner`：14 个测试，覆盖 Codex 与 DeepSeek Harness CLI 配置、JSONL 解析、结果聚合与错误归一化；其中 1 个真实 DSH 可选测试默认跳过。
+- `forgecore-app`：16 个测试，其中：
+  - `DatabaseMigrationIntegrationTest`：真实嵌入式 PostgreSQL 16.16 执行 V001/V002/V003/V004/V005/V006/V007；V004 在无 pgvector 时验证文本模式降级，使用非 Owner、非 BYPASSRLS 运行账号验证 RLS（含需求附件与批注表）。
   - `CoreFlowIntegrationTest`：真实 PostgreSQL + 文件对象存储 + 本地 Git 仓库，覆盖项目/组织/目录/Agent/SOP/需求/附件/产物/多仓库/审批超时/补充信息/代码评审/交付/Webhook/Pipeline/部署/回滚/报告/知识过期/治理/成本/用量/项目权限。
-  - `IdempotencyFilterIntegrationTest`：真实数据库验证 JSON 写请求幂等重放、哈希冲突和失败重试。
+  - `IdempotencyFilterIntegrationTest`：真实数据库验证 JSON 写请求幂等重放、哈希冲突、失败重试和长 URI scope。
+ - `OutboxDispatcherIntegrationTest`：验证 varchar 类型的 aggregate_id 可被领取并启动 Run。
   - `SopRunWorkflowImplTest`：Temporal 测试运行时验证打回回退和条件分支路由。
   - 新增 Tool Gateway、SOP 模板、工作流版本对比/回滚、运行投影对账、运行 SSE、组织/部门/用户管理、标注与需求附件测试断言。
   - GitLab HTTP、SecretResolver、S3/FS 存储、CLI Runner 清单、认证等单元测试。
@@ -53,13 +54,13 @@ pnpm test
 pnpm build
 ```
 
-结果：类型检查通过；Vitest **4 个测试通过**；Vite 生产构建通过。
+结果：类型检查通过；Vitest **4 个测试通过**；Vite 生产构建通过；Node 26 下通过测试初始化文件兼容 localStorage。
 
 ## 目标环境待验证项
 
 以下路径已实现代码和自动化替代验证，但当前开发机没有目标基础设施，不能声称已完成生产验收：
 
-- **V004 pgvector**：本地嵌入式 PostgreSQL 不包含 `vector` 扩展，需在带 pgvector 的 PostgreSQL 16 镜像中执行 V004 并测试向量检索。
+- **V004 pgvector**：V004 已在无 pgvector 的 PostgreSQL 16.16 上以文本模式通过条件迁移；向量列创建与检索仍需在带 pgvector 的 PostgreSQL 16 镜像中验证。
 - **真实 Temporal 集群**：测试运行时已验证工作流逻辑；需验证 Worker 重启、Activity 重试、历史 Replay、Outbox 持久化和真实持久化存储。
 - **真实 GitLab**：REST/Webhook 已通过本地 HTTP 与真实数据库验证；需验证企业 GitLab 实例的 Project Access Token 权限、MR、Pipeline 和 Webhook 签名/Token。
 - **真实 Kubernetes**：Job 清单安全字段已测试；需验证 InCluster API、Runner ServiceAccount/RBAC、Pod 日志和网络白名单。
@@ -69,6 +70,20 @@ pnpm build
 ## 受控差异
 
 - 首期使用本地账号过渡，OIDC/SSO 保留接入边界；不在本次本地环境配置企业 IdP。
-- Agent 首期认证 Codex CLI；其他模型/工具通过 Provider/Tool SPI 扩展。
+- Agent 已认证 Codex CLI 与 DeepSeek Harness CLI；其他模型/工具通过 Provider/Tool SPI 扩展。
 - 高复杂度循环、子流程和大规模并行按 PRD 3.2 暂不启用；当前支持 DAG、条件边路由、暂停/恢复/取消和审批回退。
 - 生产发布由 GitLab/现有 DevOps 系统执行；ForgeCore 负责门禁、审批、MR、状态投影与审计，不持有默认生产合并权限。
+
+## 2026-12-22 本地运行与 DeepSeek Harness 增量
+
+- 新增 `DeepSeekHarnessCliProvider`、`DeepSeekHarnessJsonlParser` 与 `CliResultCollector`：支持 `deepseek-harness` 规范名与 `dsh` 别名、独立 DSH_HOME、模型 Patch、stdin 任务输入、session、usage 汇总、tool 事件解析与错误归一化。
+- 修复 DSH 进程退出码为 0 但 `final.reason.kind` 为错误时被误判成功的问题。
+- 新增 `LocalWorkflowStarter` 与 `application-local.yml`：本地模式不依赖 Temporal Server，通过 Outbox 执行 DAG、人工门禁、审批回传、暂停/恢复/取消。
+- 新增 `CredentialBindingController` 与 `CredentialBindingService`：仅保存 SecretRef，支持 env、file、vault、k8s 方案。
+- 修复 Spring Boot 4 模块化后 Flyway 未自动执行的问题，增加 `spring-boot-starter-flyway`；启动时自动执行 V001–V007。
+- 修复长 URI 幂等 scope 截断 64 位 SHA-256 导致 500 的问题。
+- 修复 Outbox `aggregate_id` 为 varchar 时按 UUID 强转失败的问题。
+- 修复 Node 26 下 Vitest jsdom localStorage 与 Node 内置实现冲突的问题。
+- 真实端到端验证：本地 PostgreSQL 16.16、local profile、DeepSeek Harness CLI、本地 OpenAI 兼容网关、2 次模型调用、21056 total tokens、分析 PRD、G01/G05/G06、真实 Git 推送分支、7 个 `node:test` 用例通过、2 个 Artifact、Requirement Version 2、质量门禁 `PASS`、Run `completed`。
+- 可选真实集成测试 `DeepSeekHarnessLiveIntegrationTest` 在 `FORGECORE_DSH_LIVE_TEST=true` 时运行并通过 1 项；默认全量测试会跳过该项。
+- 本地运行与配置说明见 `docs/operations/Local_Runbook.md`。

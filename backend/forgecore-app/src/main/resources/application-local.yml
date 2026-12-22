@@ -1,0 +1,13 @@
+forgecore:
+  local-runtime:
+    enabled: true
+  temporal:
+    client-enabled: false
+    worker-enabled: false
+  outbox:
+    enabled: true
+    poll-ms: 500
+  executor:
+    mode: local
+  object-storage:
+    type: filesystem

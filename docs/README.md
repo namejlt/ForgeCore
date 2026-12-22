@@ -12,6 +12,7 @@
 | OpenAPI V1.0 历史基线 | [reference/api/openapi.v1.0.0.baseline.yaml](reference/api/openapi.v1.0.0.baseline.yaml) | 附件原始基线存档，不用于当前实现 |
 | 实施状态 | [implementation/Implementation_Status.md](implementation/Implementation_Status.md) | 当前已实现范围、自动化测试结果与目标环境前提 |
 | 完成度审计 | [implementation/Completion_Audit.md](implementation/Completion_Audit.md) | 按 M01–M16 对照需求的实现证据、外部待验证项和受控延期项 |
+| 本地运行与 DeepSeek Harness 接入手册 | [operations/Local_Runbook.md](operations/Local_Runbook.md) | 本地 PostgreSQL、API、Agent CLI、端到端流程与故障排查 |
 
 ## 权威顺序
 
@@ -26,8 +27,8 @@
 - 非认证/非 Webhook 的 JSON 写接口要求 `Idempotency-Key`；上传接口按请求摘要提供服务端幂等重放。
 - 认证：本地 Argon2id + RS256 Access JWT + Refresh Cookie 原子轮换；OIDC/SSO 作为后续接入边界。
 - 组织隔离：PostgreSQL RLS + 应用层项目成员/角色校验；运行账号必须非 Owner、非 SUPERUSER、非 BYPASSRLS。
-- Agent：首期认证 Codex CLI，Java 原生 Runner；多仓库工作区按仓库独立提交/推送。
-- 数据库迁移位于 `backend/forgecore-app/src/main/resources/db/migration/`，当前为 V001–V007；V004 需要带 vector 扩展的 PostgreSQL 镜像。
+- Agent：Codex CLI 与 DeepSeek Harness CLI 均有 Java 原生 Runner；本地模式通过 LocalWorkflowStarter + Outbox 运行；多仓库工作区按仓库独立提交/推送。
+- 数据库迁移位于 `backend/forgecore-app/src/main/resources/db/migration/`，当前为 V001–V007；V004 在无 pgvector 时自动降级为全文模式，向量检索需带 vector 扩展的 PostgreSQL 镜像。
 
 ## 生成客户端类型
 
