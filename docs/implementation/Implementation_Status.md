@@ -101,3 +101,28 @@ pnpm build
 - Agent 版本列表展示版本 ID，便于 SOP 节点绑定；测试环境补充 localStorage 与 matchMedia 兼容。
 - 真实浏览器验证通过：13 个主要页面巡检无 page error / console error；完整 DeepSeek Harness 需求开发闭环（分析与开发 Agent、G01/G05/QUALITY_GATE/G06、真实 Git 分支与 7 项 `npm test`、PRD/Test Report Artifact、Requirement Version 2、质量 PASS、Run completed）；Agent 冒烟评估；需求版本对比；质量豁免 BLOCK→PASS；运行暂停/恢复；审批补充信息/拒绝→blocked→恢复→新审批→通过；取消无残留审批；代码评审三种结论；项目暂停/激活；需求附件上传/删除；退出登录。
 - 自动化回归：后端 **47 tests（46 通过、1 个可选真实 DSH 测试默认跳过），0 failures / 0 errors**；前端 **7 tests 通过**，`typecheck` 与 `vite build` 通过。
+
+## 2026-12-22 LoopForge 风格工作台与真实本地交付
+
+### 已实现
+
+- 前端壳层重做为 LoopForge 风格：56px 图标栏、304px 二级侧栏、浅/深主题、统一卡片/按钮/表单/状态样式；新增对话工作台、LoopForge 风格流程 Studio（Palette、节点卡片、贝塞尔边、Inspector、MiniMap、缩放/适配/撤销重做、配置检查、模板创建、发布）、本地 Git 项目卡片与运行详情双栏。
+- 后端新增 V008 迁移：会话/消息表、需求会话关联、本地仓库 provider/local_path 支持。
+- 本地 Git 支持：项目创建/仓库绑定可初始化本地 Git；运行工作区克隆、复用、执行命令、提交、推送回本地 origin，并在默认分支干净时以 ff-only 更新。
+- 新增 Assistant API 与真实 CLI 对话：Codex CLI 与 DeepSeek Harness 均通过统一 Runner 执行，可对话创建 Requirement 并从会话启动 Run。
+- 新增 LOCAL-01“AI 本地交付流程”模板：需求分析 Agent → 编码实现 Agent → 运行测试 → 完成；从模板创建时自动生成并发布角色版本、绑定节点、补齐工具定义。
+- Agent 节点注入需求/PRD/上游输出/反馈，支持 Artifact 与用量记录；SCRIPT/TEST/BUILD/QUALITY/GIT 节点真实执行命令并写入证据；支持条件边、跳过传播、多 attempt、审批/返工/阻塞恢复。
+- Codex CLI 支持 Windows 下通过 stdin 传入系统提示词与任务，新增节点级 networkAccess 配置（映射为 sandbox_workspace_write.network_access=true）；运行节点 JSONB 输出改为文本返回，运行页兼容 JSONB wrapper 解析。
+
+### 真实本地交付验证
+
+使用真实 Chrome（Playwright）+ 真实 Codex CLI / DeepSeek Harness + 本地 PostgreSQL 完成“新建纯静态个人博客站点”闭环：
+
+- 对话工作台：Codex 与 DeepSeek Harness 均真实返回；会话记录中同时存在 provider=codex 与 provider=deepseek-harness。
+- 任务创建：从对话提取并创建 Requirement（LOCAL-BLOG-SITE-MVP-321447）。
+- 流程画布：LOCAL-01 模板创建并发布，Studio 真实渲染节点/连线/Inspector。
+- Run：`92b20a56-b292-4848-885d-bf3f013b2509`，状态 `completed`；analyze、implement、verify 三个节点均 succeeded；verify 节点真实执行 `npm test`。
+- 本地 Git：`D:/code/local-projects/forgecore-blog-321447`，分支 `main`，提交 `34804aa feat: ForgeCore run 92b20a56`，工作区干净。
+- 生成项目独立验证：`npm test` 24 项通过、`npm run build` 生成 15 个静态页面、`npm run test:e2e` 8 项 Playwright E2E 通过；另用真实 Chrome 通过本地静态服务访问首页、详情、标签筛选，并在 375/768/1280 视口确认无横向溢出、无 page/console error。
+- ForgeCore Run UI 真实验证：运行详情显示“已完成”、3 个节点真实输出与 Git 提交 `34804aa49 · 已推送`，无 page/console error；证据保存于 `.forgecore-data/forgecore-run-ui-result.json`、`generated-blog-browser-result.json` 与相关截图。
+- 自动化回归：后端全量 Maven 测试通过（0 failures / 0 errors，1 个可选真实 DSH 测试默认跳过）；前端 `pnpm typecheck`、7 项 Vitest、`pnpm build` 全部通过。

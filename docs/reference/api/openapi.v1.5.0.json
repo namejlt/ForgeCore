@@ -3,7 +3,7 @@
   "info": {
     "title": "ForgeCore API",
     "version": "1.5.0",
-    "description": "ForgeCore V1.5 implementation contract covering identity and organization governance, projects and repositories, requirements and attachments, artifacts, SOP runtime, approvals, quality, delivery, knowledge, analytics and model health."
+    "description": "ForgeCore V1.5 implementation contract covering identity and organization governance, projects and repositories (GitLab and local Git), requirements and attachments, artifacts, SOP runtime, LoopForge-style assistant conversations, approvals, quality, delivery, knowledge, analytics and model health."
   },
   "servers": [
     {
@@ -60,6 +60,9 @@
     },
     {
       "name": "Webhooks"
+    },
+    {
+      "name": "Assistant"
     }
   ],
   "paths": {
@@ -512,7 +515,7 @@
       },
       "post": {
         "operationId": "linkRepository",
-        "summary": "Link GitLab repository",
+        "summary": "Link a GitLab or local Git repository",
         "tags": [
           "Projects"
         ],
@@ -574,6 +577,57 @@
             "application/json": {
               "schema": {
                 "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "gitlab",
+                      "local"
+                    ]
+                  },
+                  "localPath": {
+                    "type": "string",
+                    "description": "Absolute local directory; required for provider=local"
+                  },
+                  "initializeLocal": {
+                    "type": "boolean",
+                    "description": "Initialize a Git repository and initial commit when the local directory is not a repo"
+                  },
+                  "defaultBranch": {
+                    "type": "string",
+                    "examples": [
+                      "main"
+                    ]
+                  },
+                  "repositoryRole": {
+                    "type": "string"
+                  },
+                  "primary": {
+                    "type": "boolean"
+                  },
+                  "gitlabInstanceUrl": {
+                    "type": "string"
+                  },
+                  "gitlabProjectId": {
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "namespacePath": {
+                    "type": "string"
+                  },
+                  "projectPath": {
+                    "type": "string"
+                  },
+                  "cloneUrl": {
+                    "type": "string"
+                  },
+                  "webUrl": {
+                    "type": "string"
+                  },
+                  "credentialSecretRef": {
+                    "type": "string"
+                  }
+                },
                 "additionalProperties": true
               }
             }
@@ -8061,7 +8115,7 @@
     "/workflows/templates": {
       "get": {
         "operationId": "listWorkflowTemplates",
-        "summary": "List built-in SOP templates SOP-01 to SOP-04",
+        "summary": "List built-in workflow templates SOP-01 to SOP-04 and LOCAL-01 local delivery",
         "tags": [
           "Workflows"
         ],
@@ -8502,6 +8556,642 @@
           }
         }
       }
+    },
+    "/workflows/from-template": {
+      "post": {
+        "operationId": "instantiateWorkflowTemplate",
+        "summary": "Create and publish a workflow from a built-in template",
+        "tags": [
+          "Workflows"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "projectId",
+                  "templateCode"
+                ],
+                "properties": {
+                  "projectId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "templateCode": {
+                    "type": "string",
+                    "examples": [
+                      "LOCAL-01",
+                      "SOP-01"
+                    ]
+                  },
+                  "workflowCode": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "executorKind": {
+                    "type": "string",
+                    "enum": [
+                      "codex",
+                      "deepseek-harness"
+                    ]
+                  },
+                  "model": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      }
+    },
+    "/assistant/capabilities": {
+      "get": {
+        "operationId": "getAssistantCapabilities",
+        "summary": "Inspect available Agent CLI executors (Codex and DeepSeek Harness)",
+        "tags": [
+          "Assistant"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AssistantCapability"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      }
+    },
+    "/assistant/conversations": {
+      "get": {
+        "operationId": "listAssistantConversations",
+        "summary": "List assistant conversations",
+        "tags": [
+          "Assistant"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AssistantConversation"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createAssistantConversation",
+        "summary": "Create an assistant conversation bound to a project and CLI executor",
+        "tags": [
+          "Assistant"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "projectId"
+                ],
+                "properties": {
+                  "projectId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "executorKind": {
+                    "type": "string",
+                    "enum": [
+                      "codex",
+                      "deepseek-harness",
+                      "dsh"
+                    ]
+                  },
+                  "modelCode": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantConversation"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      }
+    },
+    "/assistant/conversations/{conversationId}": {
+      "get": {
+        "operationId": "getAssistantConversation",
+        "summary": "Get a conversation and its messages",
+        "tags": [
+          "Assistant"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateAssistantConversation",
+        "summary": "Update conversation title, executor or model",
+        "tags": [
+          "Assistant"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "executorKind": {
+                    "type": "string"
+                  },
+                  "modelCode": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantConversation"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteAssistantConversation",
+        "summary": "Archive a conversation",
+        "tags": [
+          "Assistant"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Archived"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/assistant/conversations/{conversationId}/messages": {
+      "post": {
+        "operationId": "sendAssistantMessage",
+        "summary": "Send a message and execute the selected real Agent CLI",
+        "tags": [
+          "Assistant"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "content"
+                ],
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      }
+    },
+    "/assistant/conversations/{conversationId}/create-task": {
+      "post": {
+        "operationId": "createTaskFromConversation",
+        "summary": "Create a requirement from the conversation using the selected Agent CLI",
+        "tags": [
+          "Assistant"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      }
+    },
+    "/assistant/conversations/{conversationId}/run": {
+      "post": {
+        "operationId": "runWorkflowFromConversation",
+        "summary": "Create/bind a requirement and start a published workflow run from the conversation",
+        "tags": [
+          "Assistant"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "workflowVersionId"
+                ],
+                "properties": {
+                  "workflowVersionId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "displayName": {
+                    "type": "string"
+                  },
+                  "selectedRepositories": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8734,6 +9424,26 @@
           },
           "primary": {
             "type": "boolean"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "gitlab",
+              "local"
+            ]
+          },
+          "localPath": {
+            "type": "string",
+            "nullable": true
+          },
+          "cloneUrl": {
+            "type": "string"
+          },
+          "webUrl": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
           }
         }
       },
@@ -9381,6 +10091,85 @@
           "providerKind",
           "secretRef"
         ]
+      },
+      "AssistantCapability": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "type": "string",
+            "examples": [
+              "codex",
+              "deepseek-harness"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string",
+            "nullable": true
+          },
+          "message": {
+            "type": "string"
+          },
+          "credentialAvailable": {
+            "type": "boolean"
+          },
+          "engine": {
+            "type": "string"
+          }
+        }
+      },
+      "AssistantConversation": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "executorKind": {
+            "type": "string"
+          },
+          "modelCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string"
+          },
+          "requirementId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "messageCount": {
+            "type": "integer"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       }
     }
   }

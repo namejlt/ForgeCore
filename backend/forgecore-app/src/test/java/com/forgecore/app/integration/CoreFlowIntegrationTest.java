@@ -63,7 +63,7 @@ class CoreFlowIntegrationTest {
     try (EmbeddedPostgres pg = EmbeddedPostgres.builder().start()) {
       JdbcTemplate jdbc = new JdbcTemplate(pg.getPostgresDatabase());
       // V004 needs the optional pgvector extension; text-only indexing is tested here and V004 has its own CI image.
-      for (String migration : List.of("V001__forgecore_core_schema.sql", "V002__row_level_security.sql", "V003__local_identity_and_approval.sql", "V004__knowledge_pgvector.sql", "V005__quality_delivery_and_gitlab.sql", "V006__function_search_path_hardening.sql", "V007__requirement_attachments.sql")) jdbc.execute(new ClassPathResource("db/migration/" + migration).getContentAsString(StandardCharsets.UTF_8));
+      for (String migration : List.of("V001__forgecore_core_schema.sql", "V002__row_level_security.sql", "V003__local_identity_and_approval.sql", "V004__knowledge_pgvector.sql", "V005__quality_delivery_and_gitlab.sql", "V006__function_search_path_hardening.sql", "V007__requirement_attachments.sql", "V008__loopforge_workspace.sql")) jdbc.execute(new ClassPathResource("db/migration/" + migration).getContentAsString(StandardCharsets.UTF_8));
       TenantDatabase db = new TenantDatabase(jdbc, new TransactionTemplate(new DataSourceTransactionManager(pg.getPostgresDatabase())));
       ObjectMapper json = new ObjectMapper().findAndRegisterModules();
       var passwords = new org.springframework.security.crypto.password.PasswordEncoder() { public String encode(CharSequence raw) { return "encoded:" + raw; } public boolean matches(CharSequence raw, String encoded) { return encoded.equals("encoded:" + raw); } };

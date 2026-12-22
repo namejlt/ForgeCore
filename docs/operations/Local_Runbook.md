@@ -9,7 +9,7 @@
 ForgeCore 已可在本机以纯本地模式完整运行，不依赖 Temporal Server、GitLab、Kubernetes 或外部对象存储：
 
 - API 使用 `local` profile 启动，Outbox 自动驱动 `LocalWorkflowStarter` 执行 SOP。
-- Flyway 在应用启动时自动执行 V001 到 V007 迁移。
+- Flyway 在应用启动时自动执行 V001 到 V008 迁移。
 - V004 在没有 pgvector 扩展的 PostgreSQL 上自动降级为纯全文模式。
 - Codex CLI 与 DeepSeek Harness CLI 均已接入 Java 原生 Runner。
 - 已使用 DeepSeek Harness 真实完成一次需求开发：需求分析、PRD 产物、G01 审批、代码实现、自动测试、G05 审批、质量门禁、G06 审批、Git 推送。
@@ -159,7 +159,7 @@ curl.exe -s http://127.0.0.1:8080/api/v1/health
 
 预期响应：`{"status":"UP","service":"forgecore-api"}`。
 
-启动日志应包含 Flyway 成功执行 V001 到 V007。若数据库没有 pgvector，V004 会记录 `pgvector extension is unavailable; ForgeCore knowledge runs in text-only mode`，应用继续启动。
+启动日志应包含 Flyway 成功执行 V001 到 V008。若数据库没有 pgvector，V004 会记录 `pgvector extension is unavailable; ForgeCore knowledge runs in text-only mode`，应用继续启动。
 
 ## 6. 启动前端控制台
 
@@ -535,3 +535,11 @@ rmdir /s /q .forgecore-data
 - OpenAPI：`docs/reference/api/openapi.v1.5.0.json`
 - 文档地图：`docs/README.md`
 - 系统使用手册：`docs/operations/System_User_Manual.md`
+
+## 12. LoopForge 本地工作台与本机 Git 补充
+
+- Flyway 迁移已扩展到 V008，新增会话表、本地仓库字段与需求会话关联。
+- 本地 Git 绑定使用 `POST /api/v1/projects/{projectId}/repositories` 的 `provider=local`、`localPath`、`initializeLocal`、`defaultBranch` 字段；运行完成后由 ForgeCore 提交并 ff-only 更新本地默认分支。
+- 对话工作台使用 `/api/v1/assistant/capabilities`、`/api/v1/assistant/conversations`、`/{id}/messages`、`/{id}/create-task` 与 `/{id}/run`。
+- `POST /api/v1/workflows/from-template` 可按 `LOCAL-01` 创建并发布“需求分析 Agent → 编码实现 Agent → 运行测试 → 完成”的本地交付流程。
+- 节点配置 `networkAccess=true` 会在 Codex CLI 命令中加入 `sandbox_workspace_write.network_access=true`，用于 `npm install`、本地静态服务和真实浏览器 E2E；`LOCAL-01` 的分析/编码节点默认开启。

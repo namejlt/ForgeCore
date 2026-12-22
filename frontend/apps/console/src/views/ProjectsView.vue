@@ -1,29 +1,475 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
+import AppIcon from '../components/AppIcon.vue'
 import { apiFetch } from '../services/api'
-import StatusTag from '../components/StatusTag.vue'
-interface ProjectRow { id: string; projectKey: string; name: string; description?: string; defaultBranch: string; status: string; frontendStack?: Record<string, unknown>; backendStack?: Record<string, unknown> }
-interface RepositoryRow { id: string; gitlabInstanceUrl: string; gitlabProjectId: number; projectPath: string; defaultBranch: string; repositoryRole?: string; primary: boolean; status: string }
-const rows = ref<ProjectRow[]>([]); const loading = ref(false); const creating = ref(false); const editing = ref(false); const repoOpen = ref(false); const selectedProject = ref<ProjectRow | null>(null); const repositories = ref<RepositoryRow[]>([]); const error = ref(''); const notice = ref('')
-const form = reactive({ projectKey: '', name: '', description: '', defaultBranch: 'main' })
-const editForm = reactive({ name: '', description: '', status: 'active', defaultBranch: 'main', developmentRules: '', frontendStack: '{}', backendStack: '{}', databaseStack: '{}', buildConfig: '{}', settings: '{}' })
-const repoForm = reactive({ gitlabInstanceUrl: 'https://gitlab.example.com', gitlabProjectId: 0, namespacePath: '', projectPath: '', cloneUrl: '', webUrl: '', defaultBranch: 'main', credentialSecretRef: 'env:GITLAB_TOKEN', repositoryRole: 'primary', primary: true })
-async function load() { loading.value = true; error.value = ''; try { rows.value = await apiFetch<ProjectRow[]>('/api/v1/projects') } catch (e) { error.value = e instanceof Error ? e.message : '加载失败' } finally { loading.value = false } }
-async function create() { error.value = ''; try { await apiFetch('/api/v1/projects', { method: 'POST', body: JSON.stringify(form) }); creating.value = false; form.projectKey = ''; form.name = ''; form.description = ''; notice.value = '项目已创建'; await load() } catch (e) { error.value = e instanceof Error ? e.message : '创建失败' } }
-function openEdit(project: ProjectRow) { selectedProject.value = project; Object.assign(editForm, { name: project.name, description: project.description ?? '', status: project.status, defaultBranch: project.defaultBranch, developmentRules: '', frontendStack: JSON.stringify(project.frontendStack ?? {}, null, 2), backendStack: JSON.stringify(project.backendStack ?? {}, null, 2), databaseStack: '{}', buildConfig: '{}', settings: '{}' }); editing.value = true }
-async function saveEdit() { if (!selectedProject.value) return; error.value = ''; try { await apiFetch('/api/v1/projects/' + selectedProject.value.id, { method: 'PATCH', body: JSON.stringify({ name: editForm.name, description: editForm.description, status: editForm.status, defaultBranch: editForm.defaultBranch, developmentRules: editForm.developmentRules, frontendStack: JSON.parse(editForm.frontendStack), backendStack: JSON.parse(editForm.backendStack), databaseStack: JSON.parse(editForm.databaseStack), buildConfig: JSON.parse(editForm.buildConfig), settings: JSON.parse(editForm.settings) }) }); editing.value = false; notice.value = '项目配置已更新'; await load() } catch (e) { error.value = e instanceof Error ? e.message : '更新失败' } }
-async function changeStatus(project: ProjectRow, action: string) { error.value = ''; try { await apiFetch('/api/v1/projects/' + project.id + '/' + action, { method: 'POST', body: '{}' }); notice.value = '项目状态已更新'; await load() } catch (e) { error.value = e instanceof Error ? e.message : '状态更新失败' } }
-async function openRepositories(project: ProjectRow) { selectedProject.value = project; error.value = ''; try { repositories.value = await apiFetch<RepositoryRow[]>('/api/v1/projects/' + project.id + '/repositories'); repoOpen.value = true } catch (e) { error.value = e instanceof Error ? e.message : '加载仓库失败' } }
-async function linkRepository() { if (!selectedProject.value) return; error.value = ''; notice.value = ''; try { await apiFetch('/api/v1/projects/' + selectedProject.value.id + '/repositories', { method: 'POST', body: JSON.stringify({ ...repoForm, gitlabProjectId: Number(repoForm.gitlabProjectId) }) }); notice.value = '仓库已绑定'; repositories.value = await apiFetch<RepositoryRow[]>('/api/v1/projects/' + selectedProject.value.id + '/repositories') } catch (e) { error.value = e instanceof Error ? e.message : '绑定失败' } }
-async function checkRepository(repo: RepositoryRow) { if (!selectedProject.value) return; error.value = ''; try { const result = await apiFetch<{ reachable: boolean; message?: string }>('/api/v1/projects/' + selectedProject.value.id + '/repositories/' + repo.id + '/check', { method: 'POST', body: '{}' }); notice.value = result.reachable ? '仓库连通性检查通过' : '仓库不可达：' + (result.message ?? '') } catch (e) { error.value = e instanceof Error ? e.message : '检查失败' } }
-async function unlinkRepository(repo: RepositoryRow) { if (!selectedProject.value) return; error.value = ''; try { await apiFetch('/api/v1/projects/' + selectedProject.value.id + '/repositories/' + repo.id, { method: 'DELETE' }); repositories.value = await apiFetch<RepositoryRow[]>('/api/v1/projects/' + selectedProject.value.id + '/repositories'); notice.value = '仓库已解绑' } catch (e) { error.value = e instanceof Error ? e.message : '解绑失败' } }
+
+interface ProjectRow {
+  id: string
+  projectKey: string
+  name: string
+  description?: string
+  defaultBranch: string
+  status: string
+  frontendStack?: Record<string, unknown>
+  backendStack?: Record<string, unknown>
+  databaseStack?: Record<string, unknown>
+  buildConfig?: Record<string, unknown>
+  developmentRules?: string
+}
+interface RepositoryRow {
+  id: string
+  provider: string
+  gitlabInstanceUrl?: string
+  gitlabProjectId?: number
+  projectPath: string
+  cloneUrl: string
+  webUrl?: string
+  defaultBranch: string
+  repositoryRole?: string
+  primary: boolean
+  status: string
+  localPath?: string
+}
+
+const rows = ref<ProjectRow[]>([])
+const loading = ref(false)
+const creating = ref(false)
+const editing = ref(false)
+const repoOpen = ref(false)
+const selectedProject = ref<ProjectRow | null>(null)
+const repositories = ref<RepositoryRow[]>([])
+const error = ref('')
+const notice = ref('')
+const repoMode = ref<'local' | 'gitlab'>('local')
+
+const form = reactive({
+  projectKey: '',
+  name: '',
+  description: '',
+  defaultBranch: 'main',
+  initLocalGit: true,
+  localPath: '',
+})
+const defaultLocalRoot = 'D:/code/local-projects'
+const editForm = reactive({
+  name: '',
+  description: '',
+  status: 'active',
+  defaultBranch: 'main',
+  developmentRules: '',
+  frontendStack: '{}',
+  backendStack: '{}',
+  databaseStack: '{}',
+  buildConfig: '{}',
+  settings: '{}',
+})
+const localRepoForm = reactive({
+  localPath: '',
+  defaultBranch: 'main',
+  projectPath: '',
+  initializeLocal: true,
+  primary: true,
+})
+const gitlabRepoForm = reactive({
+  gitlabInstanceUrl: 'https://gitlab.example.com',
+  gitlabProjectId: 0,
+  namespacePath: '',
+  projectPath: '',
+  cloneUrl: '',
+  webUrl: '',
+  defaultBranch: 'main',
+  credentialSecretRef: 'env:GITLAB_TOKEN',
+  repositoryRole: 'primary',
+  primary: true,
+})
+
+const activeCount = computed(() => rows.value.filter((item) => item.status === 'active').length)
+const archivedCount = computed(() => rows.value.filter((item) => item.status === 'archived').length)
+
+const statusLabels: Record<string, string> = { active: '进行中', paused: '已暂停', archived: '已归档', invalid: '异常', disabled: '已禁用' }
+function statusLabel(status: string) { return statusLabels[status] ?? status }
+function stackText(value?: Record<string, unknown>) {
+  if (!value || !Object.keys(value).length) return ''
+  return Object.entries(value).slice(0, 3).map(([key, item]) => key + ': ' + String(item)).join(' · ')
+}
+function repoIcon(repo: RepositoryRow) { return repo.provider === 'local' ? 'git' : 'branch' }
+function repoAddress(repo: RepositoryRow) { return repo.provider === 'local' ? (repo.localPath || repo.cloneUrl) : repo.cloneUrl }
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    rows.value = await apiFetch<ProjectRow[]>('/api/v1/projects')
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '加载项目失败'
+  } finally {
+    loading.value = false
+  }
+}
+
 onMounted(load)
+
+function openCreate() {
+  Object.assign(form, { projectKey: '', name: '', description: '', defaultBranch: 'main', initLocalGit: true, localPath: '' })
+  creating.value = true
+}
+
+function suggestedPath() {
+  const key = form.projectKey.trim() || 'new-project'
+  return defaultLocalRoot + '/' + key.replace(/[^a-zA-Z0-9_-]/g, '-')
+}
+
+async function create() {
+  error.value = ''
+  notice.value = ''
+  if (!form.projectKey.trim() || !form.name.trim()) {
+    error.value = '请填写项目标识和名称'
+    return
+  }
+  try {
+    const project = await apiFetch<ProjectRow>('/api/v1/projects', {
+      method: 'POST',
+      body: JSON.stringify({ projectKey: form.projectKey.trim(), name: form.name.trim(), description: form.description, defaultBranch: form.defaultBranch || 'main' }),
+    })
+    if (form.initLocalGit) {
+      const path = form.localPath.trim() || suggestedPath()
+      await apiFetch('/api/v1/projects/' + project.id + '/repositories', {
+        method: 'POST',
+        body: JSON.stringify({
+          provider: 'local',
+          localPath: path,
+          defaultBranch: form.defaultBranch || 'main',
+          projectPath: form.name.trim(),
+          initializeLocal: true,
+          primary: true,
+          repositoryRole: 'primary',
+        }),
+      })
+      notice.value = '项目与本地 Git 仓库已创建：' + path
+    } else {
+      notice.value = '项目已创建'
+    }
+    creating.value = false
+    await load()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '创建项目失败'
+  }
+}
+
+function openEdit(project: ProjectRow) {
+  selectedProject.value = project
+  Object.assign(editForm, {
+    name: project.name,
+    description: project.description ?? '',
+    status: project.status,
+    defaultBranch: project.defaultBranch,
+    developmentRules: project.developmentRules ?? '',
+    frontendStack: JSON.stringify(project.frontendStack ?? {}, null, 2),
+    backendStack: JSON.stringify(project.backendStack ?? {}, null, 2),
+    databaseStack: JSON.stringify(project.databaseStack ?? {}, null, 2),
+    buildConfig: JSON.stringify(project.buildConfig ?? {}, null, 2),
+    settings: '{}',
+  })
+  editing.value = true
+}
+
+async function saveEdit() {
+  if (!selectedProject.value) return
+  error.value = ''
+  try {
+    await apiFetch('/api/v1/projects/' + selectedProject.value.id, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        name: editForm.name,
+        description: editForm.description,
+        status: editForm.status,
+        defaultBranch: editForm.defaultBranch,
+        developmentRules: editForm.developmentRules,
+        frontendStack: JSON.parse(editForm.frontendStack || '{}'),
+        backendStack: JSON.parse(editForm.backendStack || '{}'),
+        databaseStack: JSON.parse(editForm.databaseStack || '{}'),
+        buildConfig: JSON.parse(editForm.buildConfig || '{}'),
+        settings: JSON.parse(editForm.settings || '{}'),
+      }),
+    })
+    editing.value = false
+    notice.value = '项目配置已更新'
+    await load()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '更新项目失败'
+  }
+}
+
+async function changeStatus(project: ProjectRow, action: string) {
+  error.value = ''
+  try {
+    await apiFetch('/api/v1/projects/' + project.id + '/' + action, { method: 'POST', body: '{}' })
+    notice.value = '项目状态已更新'
+    await load()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '更新状态失败'
+  }
+}
+
+async function openRepositories(project: ProjectRow) {
+  selectedProject.value = project
+  error.value = ''
+  notice.value = ''
+  repoMode.value = 'local'
+  Object.assign(localRepoForm, {
+    localPath: 'D:/code/local-projects/' + project.projectKey,
+    defaultBranch: project.defaultBranch || 'main',
+    projectPath: project.name,
+    initializeLocal: true,
+    primary: true,
+  })
+  repoOpen.value = true
+  await loadRepositories()
+}
+
+async function loadRepositories() {
+  if (!selectedProject.value) return
+  try {
+    repositories.value = await apiFetch<RepositoryRow[]>('/api/v1/projects/' + selectedProject.value.id + '/repositories')
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '加载仓库失败'
+  }
+}
+
+async function linkLocalRepository() {
+  if (!selectedProject.value) return
+  error.value = ''
+  notice.value = ''
+  if (!localRepoForm.localPath.trim()) {
+    error.value = '请填写本地 Git 项目目录'
+    return
+  }
+  try {
+    await apiFetch('/api/v1/projects/' + selectedProject.value.id + '/repositories', {
+      method: 'POST',
+      body: JSON.stringify({
+        provider: 'local',
+        localPath: localRepoForm.localPath.trim(),
+        defaultBranch: localRepoForm.defaultBranch || 'main',
+        projectPath: localRepoForm.projectPath || selectedProject.value.name,
+        initializeLocal: localRepoForm.initializeLocal,
+        primary: localRepoForm.primary,
+        repositoryRole: localRepoForm.primary ? 'primary' : 'shared',
+      }),
+    })
+    notice.value = '本地 Git 仓库已绑定'
+    await loadRepositories()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '绑定本地 Git 失败'
+  }
+}
+
+async function linkGitlabRepository() {
+  if (!selectedProject.value) return
+  error.value = ''
+  notice.value = ''
+  try {
+    await apiFetch('/api/v1/projects/' + selectedProject.value.id + '/repositories', {
+      method: 'POST',
+      body: JSON.stringify({ ...gitlabRepoForm, provider: 'gitlab', gitlabProjectId: Number(gitlabRepoForm.gitlabProjectId) }),
+    })
+    notice.value = 'GitLab 仓库已绑定'
+    await loadRepositories()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '绑定 GitLab 失败'
+  }
+}
+
+async function checkRepository(repo: RepositoryRow) {
+  if (!selectedProject.value) return
+  error.value = ''
+  try {
+    const result = await apiFetch<{ reachable: boolean; message?: string }>('/api/v1/projects/' + selectedProject.value.id + '/repositories/' + repo.id + '/check', { method: 'POST', body: '{}' })
+    notice.value = result.reachable ? '仓库连通性检查通过' : '仓库不可达：' + (result.message ?? '')
+    await loadRepositories()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '检查失败'
+  }
+}
+
+async function unlinkRepository(repo: RepositoryRow) {
+  if (!selectedProject.value) return
+  error.value = ''
+  try {
+    await apiFetch('/api/v1/projects/' + selectedProject.value.id + '/repositories/' + repo.id, { method: 'DELETE' })
+    notice.value = '仓库已解绑'
+    await loadRepositories()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '解绑失败'
+  }
+}
 </script>
-<template><div>
-  <div class="page-title-row"><h2 class="page-title">项目</h2><a-button type="primary" @click="creating = true">新建项目</a-button></div>
-  <a-alert v-if="error" type="error" :message="error" show-icon style="margin-bottom:12px" /><a-alert v-if="notice" type="success" :message="notice" show-icon style="margin-bottom:12px" />
-  <a-card><a-table :data-source="rows" :loading="loading" row-key="id"><a-table-column title="标识" data-index="projectKey" /><a-table-column title="名称" data-index="name" /><a-table-column title="默认分支" data-index="defaultBranch" /><a-table-column title="状态"><template #default="{ record }"><StatusTag :status="String(record.status)" /></template></a-table-column><a-table-column title="操作"><template #default="{ record }"><a-space wrap><a-button size="small" @click="openEdit(record)">编辑</a-button><a-button size="small" @click="openRepositories(record)">仓库</a-button><a-button size="small" :disabled="record.status !== 'active'" @click="changeStatus(record, 'pause')">暂停</a-button><a-button size="small" :disabled="record.status === 'archived'" @click="changeStatus(record, 'archive')">归档</a-button></a-space></template></a-table-column></a-table></a-card>
-  <a-modal v-model:open="creating" title="新建项目" @ok="create"><a-form layout="vertical"><a-form-item label="项目标识"><a-input v-model:value="form.projectKey" /></a-form-item><a-form-item label="名称"><a-input v-model:value="form.name" /></a-form-item><a-form-item label="默认分支"><a-input v-model:value="form.defaultBranch" /></a-form-item><a-form-item label="描述"><a-input v-model:value="form.description" /></a-form-item></a-form></a-modal>
-  <a-modal v-model:open="editing" title="编辑项目与技术规范" width="760px" @ok="saveEdit"><a-form layout="vertical"><div class="card-grid"><a-form-item label="名称"><a-input v-model:value="editForm.name" /></a-form-item><a-form-item label="状态"><select v-model="editForm.status" class="native-select"><option value="active">active</option><option value="paused">paused</option><option value="archived">archived</option></select></a-form-item><a-form-item label="默认分支"><a-input v-model:value="editForm.defaultBranch" /></a-form-item></div><a-form-item label="描述"><a-input v-model:value="editForm.description" /></a-form-item><a-form-item label="开发规范（Agent 共享上下文）"><textarea v-model="editForm.developmentRules" class="native-textarea" rows="3" /></a-form-item><div class="card-grid"><a-form-item label="前端技术栈 JSON"><textarea v-model="editForm.frontendStack" class="native-textarea" rows="4" /></a-form-item><a-form-item label="后端技术栈 JSON"><textarea v-model="editForm.backendStack" class="native-textarea" rows="4" /></a-form-item><a-form-item label="数据库技术栈 JSON"><textarea v-model="editForm.databaseStack" class="native-textarea" rows="4" /></a-form-item><a-form-item label="构建配置 JSON"><textarea v-model="editForm.buildConfig" class="native-textarea" rows="4" /></a-form-item></div><a-form-item label="项目设置 JSON"><textarea v-model="editForm.settings" class="native-textarea" rows="3" /></a-form-item></a-form></a-modal>
-  <a-modal v-model:open="repoOpen" :title="'仓库绑定 · ' + String(selectedProject?.name ?? '')" width="900px" :footer="null"><a-table :data-source="repositories" row-key="id" size="small" style="margin-bottom:16px"><a-table-column title="GitLab 项目 ID" data-index="gitlabProjectId" /><a-table-column title="路径" data-index="projectPath" /><a-table-column title="状态" data-index="status" /><a-table-column title="操作"><template #default="{ record }"><a-space><a-button size="small" @click="checkRepository(record)">检查连通性</a-button><a-button size="small" danger @click="unlinkRepository(record)">解绑</a-button></a-space></template></a-table-column></a-table><a-form layout="vertical"><div class="card-grid"><a-form-item label="GitLab 实例 URL"><a-input v-model:value="repoForm.gitlabInstanceUrl" /></a-form-item><a-form-item label="GitLab 项目 ID"><a-input v-model:value="repoForm.gitlabProjectId" type="number" /></a-form-item><a-form-item label="命名空间"><a-input v-model:value="repoForm.namespacePath" /></a-form-item><a-form-item label="项目路径"><a-input v-model:value="repoForm.projectPath" /></a-form-item><a-form-item label="Clone URL"><a-input v-model:value="repoForm.cloneUrl" /></a-form-item><a-form-item label="Web URL"><a-input v-model:value="repoForm.webUrl" /></a-form-item><a-form-item label="凭据 SecretRef"><a-input v-model:value="repoForm.credentialSecretRef" /></a-form-item><a-form-item label="仓库角色"><select v-model="repoForm.repositoryRole" class="native-select"><option value="primary">primary</option><option value="frontend">frontend</option><option value="backend">backend</option><option value="shared">shared</option><option value="infra">infra</option></select></a-form-item></div><a-button type="primary" @click="linkRepository">绑定仓库</a-button></a-form></a-modal>
-</div></template>
+
+<template>
+  <div class="projects-page">
+    <div class="fc-page-header">
+      <div>
+        <h1 class="fc-page-title">项目与本地 Git</h1>
+        <p class="fc-page-subtitle">项目是需求、流程运行和 Agent 工作区的边界；可以直接初始化或绑定本地 Git 仓库，不依赖远程 GitLab。</p>
+      </div>
+      <div class="fc-header-actions">
+        <button class="fc-btn" @click="load"><AppIcon name="refresh" :size="15" />刷新</button>
+        <button class="fc-btn primary" @click="openCreate"><AppIcon name="plus" :size="15" />新建项目</button>
+      </div>
+    </div>
+
+    <div v-if="error" class="fc-alert">{{ error }}</div>
+    <div v-if="notice" class="fc-alert success">{{ notice }}</div>
+
+    <div class="project-stats">
+      <div class="project-stat fc-card"><span class="stat-icon blue"><AppIcon name="folder" :size="18" /></span><div><b>{{ rows.length }}</b><small>全部项目</small></div></div>
+      <div class="project-stat fc-card"><span class="stat-icon green"><AppIcon name="play" :size="18" /></span><div><b>{{ activeCount }}</b><small>可运行项目</small></div></div>
+      <div class="project-stat fc-card"><span class="stat-icon violet"><AppIcon name="git" :size="18" /></span><div><b>本地 Git 模式</b><small>真实分支与提交</small></div></div>
+      <div class="project-stat fc-card"><span class="stat-icon amber"><AppIcon name="layers" :size="18" /></span><div><b>{{ archivedCount }}</b><small>已归档</small></div></div>
+    </div>
+
+    <div v-if="loading" class="fc-card fc-empty">正在加载项目…</div>
+    <div v-else-if="!rows.length" class="fc-card project-empty">
+      <div class="project-empty-icon"><AppIcon name="folder" :size="26" /></div>
+      <h3>还没有项目</h3>
+      <p>新建项目并初始化本地 Git 仓库，然后到对话工作台用真实 Agent CLI 完成第一个需求。</p>
+      <button class="fc-btn primary" @click="openCreate"><AppIcon name="plus" :size="15" />新建项目</button>
+    </div>
+    <div v-else class="project-grid">
+      <article v-for="project in rows" :key="project.id" class="project-card fc-card">
+        <div class="project-card-head">
+          <div class="project-icon">{{ project.name.slice(0, 1) }}</div>
+          <div class="project-title">
+            <b>{{ project.name }}</b>
+            <small>{{ project.projectKey }} · {{ project.defaultBranch }}</small>
+          </div>
+          <span class="fc-status" :class="project.status">{{ statusLabel(project.status) }}</span>
+        </div>
+        <p class="project-desc">{{ project.description || '暂无项目说明' }}</p>
+        <div class="project-stack">
+          <span v-if="stackText(project.frontendStack)" class="fc-chip"><AppIcon name="code" :size="12" />{{ stackText(project.frontendStack) }}</span>
+          <span v-if="stackText(project.backendStack)" class="fc-chip"><AppIcon name="layers" :size="12" />{{ stackText(project.backendStack) }}</span>
+          <span v-if="!stackText(project.frontendStack) && !stackText(project.backendStack)" class="fc-chip">技术栈待补充</span>
+        </div>
+        <div class="project-card-actions">
+          <button class="fc-btn small soft" @click="openRepositories(project)"><AppIcon name="git" :size="13" />仓库与本地 Git</button>
+          <button class="fc-btn small" @click="openEdit(project)"><AppIcon name="settings" :size="13" />配置</button>
+          <button v-if="project.status === 'active'" class="fc-btn small" @click="changeStatus(project, 'pause')">暂停</button>
+          <button v-else class="fc-btn small" @click="changeStatus(project, 'activate')">激活</button>
+          <button v-if="project.status !== 'archived'" class="fc-btn small danger" @click="changeStatus(project, 'archive')">归档</button>
+        </div>
+      </article>
+    </div>
+
+    <a-modal v-model:open="creating" title="新建项目" width="640px" :confirm-loading="false" @ok="create">
+      <div class="fc-form-grid">
+        <div class="fc-field"><label>项目标识</label><input v-model="form.projectKey" class="fc-input" placeholder="blog-site" /></div>
+        <div class="fc-field"><label>项目名称</label><input v-model="form.name" class="fc-input" placeholder="个人博客站点" /></div>
+        <div class="fc-field span-2"><label>项目描述</label><textarea v-model="form.description" class="fc-textarea" rows="3" placeholder="描述项目目标、范围和交付要求" /></div>
+        <div class="fc-field"><label>默认分支</label><input v-model="form.defaultBranch" class="fc-input" placeholder="main" /></div>
+        <div class="fc-field"><label>初始化本地 Git</label><label class="project-check"><input v-model="form.initLocalGit" type="checkbox" /><span>创建本地 Git 仓库并提交初始版本</span></label></div>
+        <div v-if="form.initLocalGit" class="fc-field span-2"><label>本地仓库目录</label><input v-model="form.localPath" class="fc-input" :placeholder="suggestedPath()" /><small>留空会自动使用 {{ suggestedPath() }}。目录可以是空目录，也可以是已有未初始化 Git 的项目目录。</small></div>
+      </div>
+    </a-modal>
+
+    <a-modal v-model:open="editing" title="编辑项目配置" width="760px" @ok="saveEdit">
+      <div class="fc-form-grid">
+        <div class="fc-field"><label>项目名称</label><input v-model="editForm.name" class="fc-input" /></div>
+        <div class="fc-field"><label>状态</label><select v-model="editForm.status" class="fc-select"><option value="active">进行中</option><option value="paused">已暂停</option><option value="archived">已归档</option></select></div>
+        <div class="fc-field"><label>默认分支</label><input v-model="editForm.defaultBranch" class="fc-input" /></div>
+        <div class="fc-field"><label>开发规范</label><textarea v-model="editForm.developmentRules" class="fc-textarea" rows="3" placeholder="例如：必须包含自动化测试，使用 TypeScript/Vue 3，禁止引入大型框架" /></div>
+        <div class="fc-field span-2"><label>项目描述</label><textarea v-model="editForm.description" class="fc-textarea" rows="2" /></div>
+        <div class="fc-field"><label>前端技术栈 JSON</label><textarea v-model="editForm.frontendStack" class="fc-textarea" rows="4" /></div>
+        <div class="fc-field"><label>后端技术栈 JSON</label><textarea v-model="editForm.backendStack" class="fc-textarea" rows="4" /></div>
+        <div class="fc-field"><label>数据库技术栈 JSON</label><textarea v-model="editForm.databaseStack" class="fc-textarea" rows="4" /></div>
+        <div class="fc-field"><label>构建配置 JSON</label><textarea v-model="editForm.buildConfig" class="fc-textarea" rows="4" /></div>
+      </div>
+    </a-modal>
+
+    <a-modal v-model:open="repoOpen" :title="'仓库与本地 Git · ' + (selectedProject?.name ?? '')" width="920px" :footer="null">
+      <div v-if="error" class="fc-alert">{{ error }}</div>
+      <div v-if="notice" class="fc-alert success">{{ notice }}</div>
+      <div class="repo-list">
+        <div v-for="repo in repositories" :key="repo.id" class="repo-row">
+          <span class="repo-icon"><AppIcon :name="repoIcon(repo)" :size="17" /></span>
+          <div class="repo-copy">
+            <div class="repo-title-line"><b>{{ repo.projectPath }}</b><span class="fc-chip accent">{{ repo.provider === 'local' ? '本地 Git' : 'GitLab' }}</span><span v-if="repo.primary" class="fc-chip success">主仓库</span></div>
+            <small class="fc-mono">{{ repoAddress(repo) }}</small>
+            <small>{{ repo.defaultBranch }} · {{ repo.repositoryRole || 'primary' }} · {{ statusLabel(repo.status) }}</small>
+          </div>
+          <div class="repo-actions">
+            <button class="fc-btn small" @click="checkRepository(repo)">检查</button>
+            <button class="fc-btn small danger" @click="unlinkRepository(repo)">解绑</button>
+          </div>
+        </div>
+        <div v-if="!repositories.length" class="fc-empty">尚未绑定仓库</div>
+      </div>
+      <div class="repo-add-card">
+        <div class="repo-mode-tabs">
+          <button :class="{ active: repoMode === 'local' }" @click="repoMode = 'local'"><AppIcon name="git" :size="14" />本地 Git</button>
+          <button :class="{ active: repoMode === 'gitlab' }" @click="repoMode = 'gitlab'"><AppIcon name="branch" :size="14" />GitLab</button>
+        </div>
+        <div v-if="repoMode === 'local'" class="fc-form-grid">
+          <div class="fc-field span-2"><label>本地目录</label><input v-model="localRepoForm.localPath" class="fc-input" placeholder="D:/code/local-projects/blog-site" /><small>支持新目录初始化，也支持已有 Git 仓库直接绑定。运行时会克隆到工作区并在成功后更新本地默认分支。</small></div>
+          <div class="fc-field"><label>默认分支</label><input v-model="localRepoForm.defaultBranch" class="fc-input" /></div>
+          <div class="fc-field"><label>仓库显示名</label><input v-model="localRepoForm.projectPath" class="fc-input" /></div>
+          <div class="fc-field"><label class="project-check"><input v-model="localRepoForm.initializeLocal" type="checkbox" /><span>目录不是 Git 仓库时自动初始化</span></label></div>
+          <div class="fc-field"><label class="project-check"><input v-model="localRepoForm.primary" type="checkbox" /><span>设为主仓库</span></label></div>
+          <div class="span-2"><button class="fc-btn primary" @click="linkLocalRepository"><AppIcon name="plus" :size="14" />绑定本地 Git</button></div>
+        </div>
+        <div v-else class="fc-form-grid">
+          <div class="fc-field"><label>GitLab 地址</label><input v-model="gitlabRepoForm.gitlabInstanceUrl" class="fc-input" /></div>
+          <div class="fc-field"><label>GitLab 项目 ID</label><input v-model.number="gitlabRepoForm.gitlabProjectId" class="fc-input" type="number" /></div>
+          <div class="fc-field"><label>命名空间</label><input v-model="gitlabRepoForm.namespacePath" class="fc-input" /></div>
+          <div class="fc-field"><label>项目路径</label><input v-model="gitlabRepoForm.projectPath" class="fc-input" /></div>
+          <div class="fc-field span-2"><label>Clone URL</label><input v-model="gitlabRepoForm.cloneUrl" class="fc-input" /></div>
+          <div class="fc-field"><label>默认分支</label><input v-model="gitlabRepoForm.defaultBranch" class="fc-input" /></div>
+          <div class="fc-field"><label>凭据 SecretRef</label><input v-model="gitlabRepoForm.credentialSecretRef" class="fc-input" placeholder="env:GITLAB_TOKEN" /></div>
+          <div class="span-2"><button class="fc-btn primary" @click="linkGitlabRepository"><AppIcon name="plus" :size="14" />绑定 GitLab</button></div>
+        </div>
+      </div>
+    </a-modal>
+  </div>
+</template>
+
+<style scoped>
+.project-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+.project-stat { display: flex; align-items: center; gap: 11px; padding: 14px; }
+.project-stat .stat-icon { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 11px; background: var(--fc-accent-soft); color: var(--fc-accent); }
+.project-stat .stat-icon.green { background: color-mix(in srgb, var(--fc-success) 12%, transparent); color: var(--fc-success); }
+.project-stat .stat-icon.violet { background: color-mix(in srgb, var(--fc-purple) 12%, transparent); color: var(--fc-purple); }
+.project-stat .stat-icon.amber { background: color-mix(in srgb, var(--fc-warning) 12%, transparent); color: var(--fc-warning); }
+.project-stat div { display: flex; flex-direction: column; gap: 2px; }
+.project-stat b { font-size: 15px; }
+.project-stat small { color: var(--fc-muted); font-size: 11px; }
+.project-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }
+.project-card { padding: 16px; display: flex; flex-direction: column; min-height: 186px; }
+.project-card-head { display: flex; align-items: center; gap: 10px; }
+.project-icon { width: 36px; height: 36px; display: grid; place-items: center; flex: none; border-radius: 11px; background: var(--fc-accent-soft); color: var(--fc-accent); font-weight: 700; }
+.project-title { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.project-title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.project-title small { color: var(--fc-muted); font-size: 11px; }
+.project-desc { flex: 1; margin: 12px 0; color: var(--fc-muted); font-size: 12px; line-height: 1.65; }
+.project-stack { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.project-card-actions { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--fc-border); }
+.project-empty { padding: 60px 20px; text-align: center; }
+.project-empty-icon { width: 58px; height: 58px; margin: 0 auto 14px; display: grid; place-items: center; border-radius: 18px; background: var(--fc-accent-soft); color: var(--fc-accent); }
+.project-empty h3 { margin: 0 0 6px; }
+.project-empty p { margin: 0 auto 18px; max-width: 420px; color: var(--fc-muted); line-height: 1.7; }
+.project-check { display: flex; align-items: center; gap: 8px; min-height: 34px; color: var(--fc-text-2); font-size: 12px; cursor: pointer; }
+.project-check input { accent-color: var(--fc-accent); }
+.repo-list { display: grid; gap: 8px; margin-bottom: 16px; }
+.repo-row { display: flex; align-items: center; gap: 10px; padding: 11px; border: 1px solid var(--fc-border); border-radius: 12px; background: var(--fc-surface-2); }
+.repo-icon { width: 34px; height: 34px; display: grid; place-items: center; flex: none; border-radius: 10px; background: var(--fc-surface-3); color: var(--fc-muted); }
+.repo-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.repo-title-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.repo-title-line b { font-size: 12.5px; }
+.repo-copy small { overflow-wrap: anywhere; color: var(--fc-muted); font-size: 10.5px; }
+.repo-actions { display: flex; gap: 6px; flex: none; }
+.repo-add-card { padding: 14px; border: 1px solid var(--fc-border); border-radius: 12px; background: var(--fc-surface-2); }
+.repo-mode-tabs { display: flex; gap: 6px; margin-bottom: 13px; padding: 3px; width: fit-content; border-radius: 9px; background: var(--fc-surface-3); }
+.repo-mode-tabs button { height: 29px; padding: 0 11px; display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 7px; background: transparent; color: var(--fc-muted); cursor: pointer; }
+.repo-mode-tabs button.active { background: var(--fc-surface); color: var(--fc-text); box-shadow: var(--fc-shadow-sm); }
+@media (max-width: 1000px) { .project-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .project-grid { grid-template-columns: 1fr; } .project-stats { grid-template-columns: 1fr; } }
+</style>
