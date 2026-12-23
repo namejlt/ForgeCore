@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import { apiFetch } from '../services/api'
 
@@ -31,7 +32,9 @@ interface RepositoryRow {
   localPath?: string
 }
 
+const route = useRoute()
 const rows = ref<ProjectRow[]>([])
+const highlightedProjectId = ref('')
 const loading = ref(false)
 const creating = ref(false)
 const editing = ref(false)
@@ -100,6 +103,13 @@ async function load() {
   error.value = ''
   try {
     rows.value = await apiFetch<ProjectRow[]>('/api/v1/projects')
+    const requestedId = typeof route.query.projectId === 'string' ? route.query.projectId : ''
+    highlightedProjectId.value = requestedId && rows.value.some((item) => item.id === requestedId) ? requestedId : ''
+    if (highlightedProjectId.value) {
+      await nextTick()
+      const target = Array.from(document.querySelectorAll<HTMLElement>('[data-project-id]')).find((item) => item.dataset.projectId === highlightedProjectId.value)
+      target?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载项目失败'
   } finally {
@@ -108,6 +118,14 @@ async function load() {
 }
 
 onMounted(load)
+watch(() => route.query.projectId, async (value) => {
+  const requestedId = typeof value === 'string' ? value : ''
+  highlightedProjectId.value = requestedId && rows.value.some((item) => item.id === requestedId) ? requestedId : ''
+  if (!highlightedProjectId.value) return
+  await nextTick()
+  const target = Array.from(document.querySelectorAll<HTMLElement>('[data-project-id]')).find((item) => item.dataset.projectId === highlightedProjectId.value)
+  target?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+})
 
 function openCreate() {
   Object.assign(form, { projectKey: '', name: '', description: '', defaultBranch: 'main', initLocalGit: true, localPath: '' })
@@ -336,7 +354,7 @@ async function unlinkRepository(repo: RepositoryRow) {
       <button class="fc-btn primary" @click="openCreate"><AppIcon name="plus" :size="15" />新建项目</button>
     </div>
     <div v-else class="project-grid">
-      <article v-for="project in rows" :key="project.id" class="project-card fc-card">
+      <article v-for="project in rows" :key="project.id" class="project-card fc-card" :class="{ highlighted: project.id === highlightedProjectId }" :data-project-id="project.id">
         <div class="project-card-head">
           <div class="project-icon">{{ project.name.slice(0, 1) }}</div>
           <div class="project-title">
@@ -444,6 +462,7 @@ async function unlinkRepository(repo: RepositoryRow) {
 .project-stat small { color: var(--fc-muted); font-size: 11px; }
 .project-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }
 .project-card { padding: 16px; display: flex; flex-direction: column; min-height: 186px; }
+.project-card.highlighted { border-color: var(--fc-accent); box-shadow: 0 0 0 3px var(--fc-accent-soft); }
 .project-card-head { display: flex; align-items: center; gap: 10px; }
 .project-icon { width: 36px; height: 36px; display: grid; place-items: center; flex: none; border-radius: 11px; background: var(--fc-accent-soft); color: var(--fc-accent); font-weight: 700; }
 .project-title { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }

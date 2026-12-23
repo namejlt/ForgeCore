@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
+import MarkdownContent from '../components/MarkdownContent.vue'
 import { apiFetch } from '../services/api'
 
 interface ProjectRow { id: string; projectKey: string; name: string; description?: string; status: string; defaultBranch: string }
@@ -21,6 +22,7 @@ const projects = ref<ProjectRow[]>([])
 const capabilities = ref<Capability[]>([])
 const conversations = ref<ConversationRow[]>([])
 const repositories = ref<RepositoryRow[]>([])
+const selectedRepositoryIds = ref<string[]>([])
 const workflowOptions = ref<WorkflowOption[]>([])
 const selectedProjectId = ref('')
 const selectedConversationId = ref('')
@@ -56,6 +58,7 @@ watch(selectedProjectId, async (value) => {
   conversationDetail.value = null
   taskDetail.value = null
   selectedWorkflowVersionId.value = ''
+  selectedRepositoryIds.value = []
   await Promise.all([loadConversations(), loadRepositories(), loadWorkflowOptions()])
 })
 
@@ -93,8 +96,15 @@ async function loadRepositories() {
   if (!selectedProjectId.value) return
   try {
     repositories.value = await apiFetch<RepositoryRow[]>('/api/v1/projects/' + selectedProjectId.value + '/repositories')
+    const available = new Set(repositories.value.map((repo) => repo.id))
+    selectedRepositoryIds.value = selectedRepositoryIds.value.filter((id) => available.has(id))
+    if (!selectedRepositoryIds.value.length && repositories.value.length) {
+      const preferred = repositories.value.find((repo) => repo.primary) ?? repositories.value[0]
+      selectedRepositoryIds.value = [preferred.id]
+    }
   } catch {
     repositories.value = []
+    selectedRepositoryIds.value = []
   }
 }
 
@@ -232,7 +242,7 @@ async function runTask() {
   try {
     const run = await apiFetch<{ id: string }>('/api/v1/assistant/conversations/' + selectedConversationId.value + '/run', {
       method: 'POST',
-      body: JSON.stringify({ workflowVersionId: selectedWorkflowVersionId.value, displayName: taskDetail.value?.requirement.title }),
+      body: JSON.stringify({ workflowVersionId: selectedWorkflowVersionId.value, displayName: taskDetail.value?.requirement.title, selectedRepositories: selectedRepositoryIds.value }),
     })
     await router.push({ path: '/runs', query: { runId: run.id } })
   } catch (e) {
@@ -391,7 +401,8 @@ function statusLabel(status: string) { return statusLabels[status] ?? status }
                 <small>{{ formatTime(message.createdAt) }}</small>
                 <small v-if="messageMeta(message)">{{ messageMeta(message) }}</small>
               </div>
-              <div class="wb-message-text">{{ message.content }}</div>
+              <MarkdownContent v-if="message.role === 'assistant'" class="wb-message-text" :source="message.content" />
+              <div v-else class="wb-message-text user-plain">{{ message.content }}</div>
             </div>
           </article>
           <article v-if="busy" class="wb-message assistant">
@@ -485,6 +496,14 @@ function statusLabel(status: string) { return statusLabels[status] ?? status }
         <div v-else class="wb-empty-inline">
           尚未绑定仓库。到 <router-link to="/projects">项目与本地 Git</router-link> 初始化一个本地 Git 项目，流程才能提交代码。
         </div>
+        <div v-if="repositories.length > 1" class="wb-repo-picker">
+          <small>本次运行使用的仓库（可多选）</small>
+          <label v-for="repo in repositories" :key="'pick-' + repo.id" class="wb-repo-option">
+            <input v-model="selectedRepositoryIds" type="checkbox" :value="repo.id" />
+            <span>{{ repo.localPath || repo.cloneUrl }}</span>
+          </label>
+          <em v-if="!selectedRepositoryIds.length">未勾选时默认使用主仓库</em>
+        </div>
       </div>
 
       <div class="wb-task-section">
@@ -501,7 +520,7 @@ function statusLabel(status: string) { return statusLabels[status] ?? status }
             <span class="fc-status" :class="taskDetail.requirement.status">{{ statusLabel(taskDetail.requirement.status) }}</span>
           </div>
           <b>{{ taskDetail.requirement.title }}</b>
-          <p>{{ taskDescription() || '任务将根据对话上下文执行。' }}</p>
+          <MarkdownContent class="wb-requirement-description" compact :source="taskDescription() || '任务将根据对话上下文执行。'" />
           <div v-if="taskAcceptance().length" class="wb-ac-list">
             <small>验收标准</small>
             <ul>
@@ -597,6 +616,10 @@ function statusLabel(status: string) { return statusLabels[status] ?? status }
 .wb-message-meta b { color: var(--fc-text-2); font-size: 11px; }
 .wb-message-text { padding: 11px 13px; border: 1px solid var(--fc-border); border-radius: 4px 13px 13px 13px; background: var(--fc-surface-2); color: var(--fc-text); white-space: pre-wrap; word-break: break-word; line-height: 1.72; font-size: 12.5px; }
 .wb-message.user .wb-message-text { border-radius: 13px 4px 13px 13px; border-color: transparent; background: var(--fc-accent-soft); color: var(--fc-text); }
+.wb-message-text.fc-markdown { white-space: normal; }
+.wb-message-text.fc-markdown > :first-child { margin-top: 0; }
+.wb-message-text.fc-markdown > :last-child { margin-bottom: 0; }
+.wb-message-text.user-plain { white-space: pre-wrap; }
 .wb-thinking { display: flex; align-items: center; gap: 5px; min-width: 66px; }
 .wb-thinking span { width: 6px; height: 6px; border-radius: 50%; background: var(--fc-accent); animation: wbDot 1.1s infinite ease-in-out; }
 .wb-thinking span:nth-child(2) { animation-delay: .16s; }
@@ -631,11 +654,19 @@ function statusLabel(status: string) { return statusLabels[status] ?? status }
 .wb-project-copy small, .wb-repo-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fc-muted); font-size: 10px; }
 .wb-repo-list { display: grid; gap: 7px; }
 .wb-repo-item { padding: 8px 9px; }
+.wb-repo-picker { display: grid; gap: 5px; margin-top: 8px; padding: 9px 10px; border: 1px solid var(--fc-border); border-radius: 10px; background: var(--fc-surface-2); }
+.wb-repo-picker > small { color: var(--fc-muted); font-size: 10px; }
+.wb-repo-picker > em { color: var(--fc-warning); font-size: 9.5px; font-style: normal; }
+.wb-repo-option { display: flex; align-items: flex-start; gap: 7px; color: var(--fc-text-2); font-size: 10.5px; line-height: 1.45; cursor: pointer; }
+.wb-repo-option input { margin-top: 1px; accent-color: var(--fc-accent); }
+.wb-repo-option span { min-width: 0; overflow-wrap: anywhere; }
 .wb-repo-icon { width: 28px; height: 28px; display: grid; place-items: center; flex: none; border-radius: 8px; background: var(--fc-surface-3); color: var(--fc-muted); }
 .wb-requirement-card { padding: 11px; border: 1px solid color-mix(in srgb, var(--fc-accent) 22%, var(--fc-border)); border-radius: 11px; background: linear-gradient(180deg, var(--fc-accent-soft), var(--fc-surface)); }
 .wb-requirement-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
 .wb-requirement-card b { display: block; font-size: 12.5px; line-height: 1.5; }
-.wb-requirement-card p { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; margin: 6px 0 0; color: var(--fc-muted); font-size: 11px; line-height: 1.65; }
+.wb-requirement-description { max-height: 104px; overflow: hidden; margin-top: 6px; color: var(--fc-muted); font-size: 11px; line-height: 1.65; }
+.wb-requirement-description :deep(p) { margin: 0 0 5px; }
+.wb-requirement-description :deep(h2), .wb-requirement-description :deep(h3), .wb-requirement-description :deep(h4) { margin: 6px 0 4px; color: var(--fc-text-2); font-size: 11.5px; }
 .wb-ac-list { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--fc-border); }
 .wb-ac-list small { color: var(--fc-muted); font-size: 10px; }
 .wb-ac-list ul { margin: 5px 0 0; padding-left: 16px; color: var(--fc-text-2); font-size: 10.5px; line-height: 1.65; }

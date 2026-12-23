@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class SopActivitiesImpl implements SopActivities {
   private static final TypeReference<WorkflowGraph> GRAPH = new TypeReference<>() {};
+  private static final TypeReference<Map<String,Object>> MAP = new TypeReference<>() {};
   private final TenantDatabase db; private final ObjectMapper json; private final AgentExecutionService agents; private final ApprovalService approvals;
   public SopActivitiesImpl(TenantDatabase db, ObjectMapper json, AgentExecutionService agents, ApprovalService approvals) { this.db = db; this.json = json; this.agents = agents; this.approvals = approvals; }
   @Override public WorkflowSnapshot loadRunSnapshot(UUID organizationId, UUID runId) {
@@ -26,6 +27,29 @@ public class SopActivitiesImpl implements SopActivities {
       return new WorkflowSnapshot(organizationId, runId, nodes, edges);
     });
   }
+  public ResumeState loadResumeState(UUID organizationId, UUID runId) {
+    return db.inTenant(organizationId, jdbc -> {
+      String runStatus = jdbc.query("SELECT status FROM forgecore.fc_workflow_run WHERE organization_id = ? AND id = ?", (rs, row) -> rs.getString(1), organizationId, runId).stream().findFirst().orElse("running");
+      List<Map<String,Object>> rows = jdbc.queryForList("SELECT node_key, status, output_snapshot::text AS output_snapshot FROM forgecore.fc_node_execution WHERE organization_id = ? AND run_id = ? ORDER BY created_at, id", organizationId, runId);
+      Map<String,Map<String,Object>> outputs = new LinkedHashMap<>();
+      Map<String,String> statuses = new LinkedHashMap<>();
+      for (Map<String,Object> row : rows) {
+        String key = String.valueOf(row.get("node_key"));
+        String status = String.valueOf(row.get("status"));
+        statuses.put(key, status);
+        if ("succeeded".equals(status)) {
+          Map<String,Object> output = readMap(row.get("output_snapshot"));
+          if (output.isEmpty()) {
+            output = new LinkedHashMap<>();
+            output.put("status", "succeeded");
+            output.put("summary", "已完成");
+          }
+          outputs.put(key, output);
+        }
+      }
+      return new ResumeState(runStatus, outputs, statuses);
+    });
+  }
   private static List<WorkflowNode> ordered(WorkflowGraph graph) {
     Map<String,WorkflowNode> nodes = new LinkedHashMap<>(); for (WorkflowNode node : graph.nodes()) nodes.put(node.key(), node);
     Map<String,Integer> indegree = new LinkedHashMap<>(); nodes.keySet().forEach(k -> indegree.put(k, 0));
@@ -38,7 +62,23 @@ public class SopActivitiesImpl implements SopActivities {
     return result;
   }
   @Override public NodeResult executeNode(UUID organizationId, NodeTask task) { return agents.execute(organizationId, task); }
+  @Override public void recordNodeSkipped(UUID organizationId, NodeTask task) {
+    db.inTenant(organizationId, jdbc -> {
+      String nodeType = task.type() == null || task.type().isBlank() ? "node" : task.type().toLowerCase(Locale.ROOT);
+      Map<String,Object> output = new LinkedHashMap<>();
+      output.put("status", "skipped");
+      output.put("summary", "条件分支未选中，节点已跳过");
+      output.put("message", "Skipped by workflow routing");
+      jdbc.update("INSERT INTO forgecore.fc_node_execution(id, organization_id, run_id, node_key, node_type, iteration_no, status, input_snapshot, output_snapshot, completed_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, 'skipped', ?::jsonb, ?::jsonb, now(), now()) ON CONFLICT (run_id, node_key, iteration_no) DO UPDATE SET node_type = EXCLUDED.node_type, status = 'skipped', input_snapshot = EXCLUDED.input_snapshot, output_snapshot = EXCLUDED.output_snapshot, error_code = NULL, error_message = NULL, completed_at = now(), updated_at = now()",
+          UUID.randomUUID(), organizationId, task.runId(), task.key(), nodeType,
+          write(task.config() == null ? Map.of() : task.config()), write(output));
+      return null;
+    });
+  }
   @Override public UUID createApproval(UUID organizationId, UUID runId, String nodeKey, String approvalCode, String approvalType, int iterationNo) { return approvals.createPending(organizationId, runId, nodeKey, approvalCode, approvalType, iterationNo); }
   @Override public void recordNodeFeedback(UUID organizationId, UUID runId, String nodeKey, String feedback) { db.inTenant(organizationId, jdbc -> { jdbc.update("UPDATE forgecore.fc_workflow_run SET input_snapshot = jsonb_set(COALESCE(input_snapshot, '{}'::jsonb), '{feedback}', to_jsonb(?::text), true), updated_at = now() WHERE organization_id = ? AND id = ?", feedback, organizationId, runId); jdbc.update("UPDATE forgecore.fc_node_execution SET feedback_snapshot = feedback_snapshot || jsonb_build_array(jsonb_build_object('feedback', ?::text, 'recordedAt', now())), updated_at = now() WHERE organization_id = ? AND run_id = ? AND node_key = ?", feedback, organizationId, runId, nodeKey); return null; }); }
+  private String write(Object value) { try { return json.writeValueAsString(value == null ? Map.of() : value); } catch (Exception ex) { throw new IllegalArgumentException(ex); } }
+  private Map<String,Object> readMap(Object value) { if (value == null) return new LinkedHashMap<>(); try { return new LinkedHashMap<>(json.readValue(String.valueOf(value), MAP)); } catch (Exception ex) { return new LinkedHashMap<>(); } }
+  public record ResumeState(String runStatus, Map<String,Map<String,Object>> outputs, Map<String,String> statuses) {}
   @Override public void updateRunStatus(UUID organizationId, UUID runId, String status, String currentNodeKey) { db.inTenant(organizationId, jdbc -> { jdbc.update("UPDATE forgecore.fc_workflow_run SET status = ?, current_node_key = COALESCE(?, current_node_key), started_at = COALESCE(started_at, now()), completed_at = CASE WHEN ? IN ('completed','failed','cancelled','terminated') THEN COALESCE(completed_at, now()) ELSE completed_at END, updated_at = now() WHERE organization_id = ? AND id = ?", status, currentNodeKey, status, organizationId, runId); return null; }); }
 }

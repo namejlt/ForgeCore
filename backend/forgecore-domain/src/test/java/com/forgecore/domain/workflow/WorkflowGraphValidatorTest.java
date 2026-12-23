@@ -15,4 +15,16 @@ class WorkflowGraphValidatorTest {
     assertThat(report.valid()).isFalse();
     assertThat(report.errors()).extracting(ValidationIssue::code).contains("CYCLE_DETECTED", "AGENT_VERSION_REQUIRED", "UNREACHABLE_NODE", "NO_PATH_TO_END");
   }
+  @Test void warnsWhenConditionalJoinUsesAllSuccess() {
+    var graph = new WorkflowGraph(List.of(new WorkflowNode("start", NodeType.START, null, null, null), new WorkflowNode("left", NodeType.TEST, null, null, null), new WorkflowNode("join", NodeType.TEST, null, null, null), new WorkflowNode("end", NodeType.END, null, null, null)), List.of(new WorkflowEdge("start", "left", null), new WorkflowEdge("left", "join", "decision == \"approved\""), new WorkflowEdge("start", "join", "decision == \"rejected\""), new WorkflowEdge("join", "end", null)));
+    var report = WorkflowGraphValidator.validate(graph);
+    assertThat(report.valid()).isTrue();
+    assertThat(report.warnings()).extracting(ValidationIssue::code).contains("CONDITIONAL_JOIN_ALL_SUCCESS");
+  }
+  @Test void rejectsInvalidRetryAndJoinConfiguration() {
+    var graph = new WorkflowGraph(List.of(new WorkflowNode("start", NodeType.START, null, null, null), new WorkflowNode("join", NodeType.TEST, null, null, null, java.util.Map.of("maxAttempts", 12, "joinRule", "any")), new WorkflowNode("end", NodeType.END, null, null, null)), List.of(new WorkflowEdge("start", "join", null), new WorkflowEdge("join", "end", null)));
+    var report = WorkflowGraphValidator.validate(graph);
+    assertThat(report.valid()).isFalse();
+    assertThat(report.errors()).extracting(ValidationIssue::code).contains("INVALID_MAX_ATTEMPTS", "INVALID_JOIN_RULE");
+  }
 }

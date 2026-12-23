@@ -6,6 +6,7 @@ import java.util.*;
 public interface SopActivities {
   @ActivityMethod WorkflowSnapshot loadRunSnapshot(UUID organizationId, UUID runId);
   @ActivityMethod NodeResult executeNode(UUID organizationId, NodeTask task);
+  @ActivityMethod void recordNodeSkipped(UUID organizationId, NodeTask task);
   @ActivityMethod UUID createApproval(UUID organizationId, UUID runId, String nodeKey, String approvalCode, String approvalType, int iterationNo);
   @ActivityMethod void recordNodeFeedback(UUID organizationId, UUID runId, String nodeKey, String feedback);
   @ActivityMethod void updateRunStatus(UUID organizationId, UUID runId, String status, String currentNodeKey);

@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
-import { apiFetch } from '../services/api'
+import MarkdownContent from '../components/MarkdownContent.vue'
+import { apiBlob, apiFetch } from '../services/api'
 
 interface ProjectRow { id: string; name: string; projectKey: string }
 interface WorkflowRow { id: string; name: string; workflowCode: string; projectId?: string }
@@ -20,6 +21,7 @@ interface RunNodeRow {
   startedAt?: string; completedAt?: string
 }
 interface RunEventRow { id: string; action: string; resourceType?: string; resourceId?: string; occurredAt?: string; metadata?: unknown }
+interface RunArtifactRow { id: string; runId?: string; artifactKey: string; artifactType: string; name: string; versionNo?: number; contentType?: string; downloadUrl?: string; sourceNodeKey?: string; createdAt?: string }
 
 const route = useRoute()
 const router = useRouter()
@@ -33,7 +35,11 @@ const selectedRunId = ref('')
 const detail = ref<RunRow | null>(null)
 const nodes = ref<RunNodeRow[]>([])
 const events = ref<RunEventRow[]>([])
+const runArtifacts = ref<RunArtifactRow[]>([])
+const artifactOpen = ref(false)
+const artifactPreview = reactive({ name: '', loading: false, error: '', text: '', contentType: '' })
 const workflowNodeCount = ref(0)
+const workflowNodeOrder = ref<string[]>([])
 const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
@@ -58,8 +64,15 @@ const filteredRuns = computed(() => runs.value.filter((item) => {
 }))
 const completedNodes = computed(() => nodes.value.filter((item) => ['succeeded','skipped'].includes(item.status)).length)
 const totalNodes = computed(() => Math.max(workflowNodeCount.value, completedNodes.value, 1))
+const orderedNodes = computed(() => {
+  if (!workflowNodeOrder.value.length) return nodes.value
+  const order = new Map(workflowNodeOrder.value.map((key, index) => [key, index]))
+  return [...nodes.value].sort((left, right) => (order.get(left.nodeKey) ?? Number.MAX_SAFE_INTEGER) - (order.get(right.nodeKey) ?? Number.MAX_SAFE_INTEGER))
+})
 const progressPercent = computed(() => Math.round(completedNodes.value / totalNodes.value * 100))
 const activeStatus = computed(() => Boolean(selectedRun.value && ['queued','running','waiting_approval'].includes(selectedRun.value.status)))
+const unfinishedNodes = computed(() => nodes.value.filter((node) => ['pending','ready','running','waiting_approval','failed','blocked'].includes(node.status)))
+const projectionMismatch = computed(() => selectedRun.value?.status === 'completed' && unfinishedNodes.value.length > 0)
 const createVersions = computed(() => versions.value.filter((item) => item.status === 'published'))
 const createRequirements = computed(() => requirements.value)
 const createWorkflows = computed(() => workflows.value.filter((item) => !item.projectId || item.projectId === createForm.projectId))
@@ -118,6 +131,7 @@ async function openDetail(id: string) {
     detail.value = run
     nodes.value = nodeRows
     events.value = eventRows
+    await loadRunArtifacts(run.projectId, id)
     if (route.query.runId !== id) router.replace({ path: '/runs', query: { runId: id } })
     await loadWorkflowNodeCount(run.workflowVersionId)
     schedulePoll()
@@ -126,12 +140,48 @@ async function openDetail(id: string) {
   }
 }
 
+async function loadRunArtifacts(projectId: string, runId: string) {
+  try {
+    const rows = await apiFetch<RunArtifactRow[]>('/api/v1/artifacts?projectId=' + encodeURIComponent(projectId))
+    runArtifacts.value = rows.filter((artifact) => artifact.runId === runId)
+  } catch {
+    runArtifacts.value = []
+  }
+}
+
+async function openArtifact(artifact: RunArtifactRow) {
+  artifactPreview.name = artifact.name
+  artifactPreview.contentType = artifact.contentType ?? ''
+  artifactPreview.loading = true
+  artifactPreview.error = ''
+  artifactPreview.text = ''
+  artifactOpen.value = true
+  try {
+    const result = await apiBlob(artifact.downloadUrl || '/api/v1/artifacts/' + artifact.id + '/content')
+    let content = await result.blob.text()
+    const contentType = result.contentType || artifact.contentType || ''
+    if (contentType.includes('json')) {
+      try {
+        const fence = String.fromCharCode(96).repeat(3)
+        content = fence + 'json\n' + JSON.stringify(JSON.parse(content), null, 2) + '\n' + fence
+      } catch { /* keep raw */ }
+    }
+    artifactPreview.text = content
+  } catch (e) {
+    artifactPreview.error = e instanceof Error ? e.message : '读取产物失败'
+  } finally {
+    artifactPreview.loading = false
+  }
+}
+
 async function loadWorkflowNodeCount(versionId: string) {
   try {
-    const version = await apiFetch<{ spec?: { nodes?: unknown[] } }>('/api/v1/workflow-versions/' + versionId)
+    const version = await apiFetch<{ spec?: { nodes?: Array<{ key?: string }> } }>('/api/v1/workflow-versions/' + versionId)
     workflowNodeCount.value = version.spec?.nodes?.length ?? 0
+    workflowNodeOrder.value = (version.spec?.nodes ?? []).map((node) => node.key).filter((key): key is string => Boolean(key))
   } catch {
     workflowNodeCount.value = nodes.value.length
+    workflowNodeOrder.value = []
   }
 }
 
@@ -157,6 +207,7 @@ async function refreshDetail() {
   detail.value = run
   nodes.value = nodeRows
   events.value = eventRows
+  await loadRunArtifacts(run.projectId, id)
 }
 
 async function act(action: string) {
@@ -269,9 +320,26 @@ function parseJson(value: unknown): Record<string, any> | null {
   try { return JSON.parse(value) } catch { return null }
 }
 function outputOf(node: RunNodeRow) { return parseJson(node.outputSnapshot) ?? {} }
+function markdownFromNodeValue(value: unknown): string {
+  if (value == null) return ''
+  if (typeof value !== 'string') return String(value)
+  const trimmed = value.trim()
+  if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+    try {
+      const parsed = JSON.parse(trimmed)
+      if (parsed && typeof parsed === 'object') {
+        if (typeof parsed.prdMarkdown === 'string' && parsed.prdMarkdown.trim()) return parsed.prdMarkdown
+        if (typeof parsed.summary === 'string' && parsed.summary.trim()) return parsed.summary
+        if (typeof parsed.message === 'string' && parsed.message.trim()) return parsed.message
+      }
+      return JSON.stringify(parsed, null, 2)
+    } catch { /* plain text */ }
+  }
+  return value
+}
 function summaryOf(node: RunNodeRow) {
   const output = outputOf(node)
-  return node.errorMessage || output.message || output.summary || output.output || node.status
+  return markdownFromNodeValue(node.errorMessage || output.message || output.summary || output.output || node.status)
 }
 function gitInfo(node: RunNodeRow) {
   const output = outputOf(node)
@@ -282,7 +350,18 @@ function gitInfo(node: RunNodeRow) {
 function eventDetail(event: RunEventRow) {
   const meta = parseJson(event.metadata)
   if (!meta) return ''
-  return meta.summary || meta.message || meta.decision || meta.status || ''
+  const raw = meta.summary || meta.message || meta.decision || meta.status || ''
+  if (typeof raw !== 'string') return String(raw).slice(0, 220)
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed)
+      const heading = typeof parsed.prdMarkdown === 'string' ? parsed.prdMarkdown.split('\n').find((line: string) => line.trim()) : ''
+      if (heading) return '已生成需求文档：' + heading.replace(/^#+\s*/, '').slice(0, 100)
+      if (typeof parsed.summary === 'string') return parsed.summary.slice(0, 220)
+    } catch { /* plain text */ }
+  }
+  return trimmed.replace(/\s+/g, ' ').slice(0, 220)
 }
 function eventMeta(event: RunEventRow) { return parseJson(event.metadata) }
 function copyRunId() {
@@ -353,6 +432,9 @@ function copyRunId() {
         <div v-else-if="['blocked','failed'].includes(selectedRun.status)" class="run-banner error">
           <AppIcon name="alert" :size="19" /><div><b>运行遇到阻塞{{ selectedRun.status === 'failed' ? '并失败' : '' }}</b><small>查看下方节点错误信息，修复后可恢复重试，或在流程画布调整配置后重新运行。</small></div>
         </div>
+        <div v-if="projectionMismatch" class="run-banner error">
+          <AppIcon name="alert" :size="19" /><div><b>运行状态与节点投影不一致</b><small>该运行标记为已完成，但仍有 {{ unfinishedNodes.length }} 个节点未进入终态；请点击“对账”或检查节点输出。</small></div>
+        </div>
 
         <div class="run-overview-strip">
           <div class="run-overview-card progress-card">
@@ -369,14 +451,14 @@ function copyRunId() {
         <div class="run-detail-scroll">
           <div class="run-section-head"><div><b>节点执行</b><small>每个节点的真实 Agent/命令输出和 Git 结果</small></div></div>
           <div v-if="nodes.length" class="run-node-grid">
-            <article v-for="node in nodes" :key="node.id" class="run-node-card">
+            <article v-for="node in orderedNodes" :key="node.id" class="run-node-card">
               <div class="run-node-head">
                 <span class="run-node-type"><AppIcon :name="node.nodeType === 'agent' ? 'bot' : node.nodeType === 'human_gate' ? 'hand' : node.nodeType === 'test' ? 'test' : node.nodeType === 'git' ? 'git' : node.nodeType === 'quality_gate' ? 'shield' : 'terminal'" :size="15" /></span>
                 <div><b>{{ node.nodeKey }}</b><small>{{ nodeTypeLabel(node.nodeType) }} · 迭代 {{ (node.iterationNo ?? 0) + 1 }}</small></div>
                 <span class="fc-status" :class="node.status">{{ statusLabel(node.status) }}</span>
               </div>
               <div class="run-node-body">
-                <p class="run-node-summary">{{ summaryOf(node) }}</p>
+                <MarkdownContent class="run-node-summary" compact :source="summaryOf(node)" />
                 <div v-if="gitInfo(node)" class="run-git-line"><AppIcon name="git" :size="13" /><span>{{ gitInfo(node) }}</span></div>
                 <details v-if="outputOf(node).output || outputOf(node).changedFiles?.length" class="run-node-output">
                   <summary>查看执行输出</summary>
@@ -387,6 +469,16 @@ function copyRunId() {
             </article>
           </div>
           <div v-else class="fc-empty">该运行尚未创建节点执行记录。</div>
+
+          <div class="run-section-head events-head"><div><b>运行产物</b><small>本次运行生成的需求、设计、测试和交付证据</small></div></div>
+          <div v-if="runArtifacts.length" class="run-artifact-grid">
+            <article v-for="artifact in runArtifacts" :key="artifact.id" class="run-artifact-card">
+              <span class="run-artifact-icon"><AppIcon name="artifact" :size="15" /></span>
+              <div><b>{{ artifact.name }}</b><small>{{ artifact.artifactType }} · v{{ artifact.versionNo ?? 1 }} · {{ artifact.sourceNodeKey || artifact.artifactKey }}</small></div>
+              <button class="fc-btn small" @click="openArtifact(artifact)">查看</button>
+            </article>
+          </div>
+          <div v-else class="fc-empty run-artifact-empty">本次运行未生成产物。</div>
 
           <div class="run-section-head events-head"><div><b>运行事件</b><small>审批、状态变更、Agent 执行和命令记录</small></div></div>
           <div class="run-events">
@@ -416,6 +508,12 @@ function copyRunId() {
         <div class="fc-field"><label>运行名称</label><input v-model="createForm.displayName" class="fc-input" placeholder="例如：博客站点交付" /></div>
         <div class="fc-field span-2"><label>任务输入 / Prompt</label><textarea v-model="createForm.prompt" class="fc-textarea" rows="3" placeholder="告诉 Agent 要实现什么；绑定任务后还会自动补充完整需求上下文。" /></div>
       </div>
+    </a-modal>
+
+    <a-modal v-model:open="artifactOpen" :title="artifactPreview.name || '运行产物'" width="760px" :footer="null">
+      <div v-if="artifactPreview.loading" class="run-artifact-loading">正在读取产物预览…</div>
+      <div v-else-if="artifactPreview.error" class="fc-alert">{{ artifactPreview.error }}</div>
+      <div v-else class="run-artifact-preview"><MarkdownContent :source="artifactPreview.text" /></div>
     </a-modal>
   </div>
 </template>
@@ -479,12 +577,26 @@ function copyRunId() {
 .run-node-head b { font-size: 12px; }
 .run-node-head small { color: var(--fc-muted); font-size: 10px; }
 .run-node-body { padding: 11px; }
-.run-node-summary { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; margin: 0; color: var(--fc-text-2); font-size: 11px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+.run-node-summary { max-height: 148px; overflow: hidden; margin: 0; color: var(--fc-text-2); font-size: 11px; line-height: 1.65; word-break: break-word; }
+.run-node-summary :deep(p) { margin: 0 0 6px; }
+.run-node-summary :deep(h2), .run-node-summary :deep(h3), .run-node-summary :deep(h4), .run-node-summary :deep(h5), .run-node-summary :deep(h6) { margin: 8px 0 4px; color: var(--fc-text); font-size: 12px; line-height: 1.45; }
+.run-node-summary :deep(ul), .run-node-summary :deep(ol) { margin: 4px 0 7px; padding-left: 18px; }
+.run-node-summary :deep(li) { margin: 2px 0; }
+.run-node-summary :deep(pre) { max-height: 100px; overflow: hidden; }
 .run-git-line { display: flex; align-items: center; gap: 5px; margin-top: 9px; padding: 6px 8px; border-radius: 7px; background: color-mix(in srgb, var(--fc-success) 9%, transparent); color: var(--fc-success); font-size: 10px; }
 .run-node-output { margin-top: 9px; }
 .run-node-output summary { color: var(--fc-muted); font-size: 10.5px; cursor: pointer; }
 .run-node-output pre { max-height: 180px; overflow: auto; margin: 7px 0 0; padding: 8px; border-radius: 7px; background: #11151f; color: #d9e1ef; font: 10px/1.6 var(--fc-mono); white-space: pre-wrap; word-break: break-word; }
 .run-node-times { display: flex; align-items: center; gap: 5px; margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--fc-border); color: var(--fc-muted-2); font-size: 9.5px; }
+.run-artifact-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+.run-artifact-card { min-width: 0; display: flex; align-items: center; gap: 8px; padding: 9px 10px; border: 1px solid var(--fc-border); border-radius: 10px; background: var(--fc-surface); }
+.run-artifact-icon { width: 29px; height: 29px; display: grid; place-items: center; flex: none; border-radius: 8px; background: var(--fc-accent-soft); color: var(--fc-accent); }
+.run-artifact-card > div { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.run-artifact-card b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.run-artifact-card small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fc-muted); font-size: 9.5px; }
+.run-artifact-empty { padding: 12px; border: 1px dashed var(--fc-border-strong); border-radius: 10px; background: var(--fc-surface-2); }
+.run-artifact-loading { padding: 18px; color: var(--fc-muted); font-size: 12px; }
+.run-artifact-preview { max-height: 65vh; overflow-y: auto; padding: 2px 2px 4px; }
 .events-head { margin-top: 22px; }
 .run-events { display: grid; gap: 0; padding-left: 6px; }
 .run-event { position: relative; display: flex; gap: 10px; padding-bottom: 14px; }

@@ -9,7 +9,7 @@
 ForgeCore 已可在本机以纯本地模式完整运行，不依赖 Temporal Server、GitLab、Kubernetes 或外部对象存储：
 
 - API 使用 `local` profile 启动，Outbox 自动驱动 `LocalWorkflowStarter` 执行 SOP。
-- Flyway 在应用启动时自动执行 V001 到 V008 迁移。
+- Flyway 在应用启动时自动执行 V001 到 V009 迁移。
 - V004 在没有 pgvector 扩展的 PostgreSQL 上自动降级为纯全文模式。
 - Codex CLI 与 DeepSeek Harness CLI 均已接入 Java 原生 Runner。
 - 已使用 DeepSeek Harness 真实完成一次需求开发：需求分析、PRD 产物、G01 审批、代码实现、自动测试、G05 审批、质量门禁、G06 审批、Git 推送。
@@ -150,6 +150,7 @@ java -jar backend\forgecore-app\target\forgecore-app-0.1.0-SNAPSHOT.jar --spring
 - `forgecore.outbox.enabled=true`，轮询间隔 500ms。
 - `forgecore.executor.mode=local`。
 - `forgecore.object-storage.type=filesystem`。
+- 启动完成后 `LocalRunRecovery` 会扫描 `running` / `waiting_approval` 且没有活跃审批的本地运行，根据运行快照和节点投影自动恢复执行，避免 API 重启后内存中的审批信号丢失导致永久阻塞。
 
 健康检查：
 
@@ -159,7 +160,7 @@ curl.exe -s http://127.0.0.1:8080/api/v1/health
 
 预期响应：`{"status":"UP","service":"forgecore-api"}`。
 
-启动日志应包含 Flyway 成功执行 V001 到 V008。若数据库没有 pgvector，V004 会记录 `pgvector extension is unavailable; ForgeCore knowledge runs in text-only mode`，应用继续启动。
+启动日志应包含 Flyway 成功执行或校验到 V009。若数据库没有 pgvector，V004 会记录 `pgvector extension is unavailable; ForgeCore knowledge runs in text-only mode`，应用继续启动；如果存在重启前尚未完成的本地运行，日志会出现 `LocalRunRecovery` 恢复记录。
 
 ## 6. 启动前端控制台
 
@@ -441,6 +442,25 @@ Node 26 下 jsdom 与 Node 内置 localStorage 可能冲突。仓库已通过 `f
 
 `AgentEvaluationService` 在 Agent 版本未显式设置 `credentialSecretRef` 时，会先查询全局 `agent_cli` 绑定，再回退到 Agent 所属项目的项目级 `agent_cli` 绑定。旧实现存在 `expires_at ^> now()` 的 SQL 拼写错误，当前已修复为 `expires_at > now()`，并通过真实浏览器完成 DeepSeek Harness 冒烟评估（successRate=1）。
 
+### 9.12 审批通过后运行仍停在待确认或阻塞
+
+本地运行模式早期把工作流控制对象只保存在 `LocalWorkflowStarter` 内存中。API 重启后，审批事件会写入 Outbox 并尝试发送 `ApprovalDecided` 信号，但找不到对应控制对象，信号被静默忽略，运行记录就会停留在 `waiting_approval` 或 `blocked`。
+
+当前版本的处理：
+
+- `SopActivitiesImpl.loadResumeState` 读取运行状态、已执行节点状态与输出，重建恢复上下文。
+- `LocalWorkflowStarter` 在内存中找不到控制对象时会从持久化节点投影恢复，自动跳过已成功/已跳过节点，从中断节点继续。
+- `LocalRunRecovery` 在应用启动完成后恢复没有活跃审批的孤儿运行。
+- `/api/v1/approvals/pending` 过滤已完成、失败、取消和终止运行的陈旧审批，前端“待我确认”红点由真实待办数量驱动，数量归零后自动消失。
+
+排查时先查 `GET /api/v1/runs/RUN_ID` 与 `GET /api/v1/runs/RUN_ID/nodes`，再查 `GET /api/v1/approvals/pending`。如果运行状态为 `running` 且当前节点为 Agent，查看 API 进程是否仍有对应 Codex/DSH 子进程，并检查工作区是否继续产生文件。
+
+### 9.13 Agent CLI 超时诊断
+
+当 Agent 节点执行超过配置的 `timeoutSeconds` 时，节点状态为 `failed`，运行进入 `blocked`，执行尝试状态为 `timeout`。当前版本会把错误码统一为 `CLI_TIMEOUT`，并在节点错误信息中明确写入 `Agent CLI timed out after N seconds`；MCP 认证警告等 stderr 只作为末尾诊断信息保留，不再覆盖真正的超时原因。
+
+大型需求应在流程 Studio 的节点 Inspector 中提高“超时（秒）”，或将任务拆分为多个可验收节点。已经超时的历史节点不会自动重试，需要在运行页确认后恢复或重新发起运行。
+
 ## 10. 本地自动化验证结果
 
 ### 10.1 后端测试
@@ -451,13 +471,13 @@ set PATH=D:\sys\jdk21\bin;D:\sys\maven\bin;%PATH%
 mvn -s D:\download\forgecore-maven-settings.xml -f backend\pom.xml clean test
 ```
 
-默认结果：**47 个测试，0 failures，0 errors，1 skipped**。跳过项是需外部真实 DSH 的可选测试 `DeepSeekHarnessLiveIntegrationTest`。
+默认结果：**53 个测试，0 failures，0 errors，1 skipped**。跳过项是需外部真实 DSH 的可选测试 `DeepSeekHarnessLiveIntegrationTest`。
 
 模块分布：
 
-- `forgecore-domain`：17 个测试。
-- `forgecore-cli-runner`：14 个测试，其中 1 个可选真实 DSH 测试默认跳过；Codex 与 DeepSeek Harness 配置、JSONL 解析、结果聚合、错误归一化均已覆盖。
-- `forgecore-app`：16 个测试，包含迁移与 RLS、核心流程、幂等长路径回归、Outbox 字符串 aggregateId 回归、Temporal 工作流测试。
+- `forgecore-domain`：19 个测试，包含条件汇合规则与重试配置校验。
+- `forgecore-cli-runner`：16 个测试，其中 1 个可选真实 DSH 测试默认跳过；覆盖 Codex/DSH 配置、JSONL 解析、结果聚合、错误归一化以及节点网络访问元数据向 CLI 环境的传递。
+- `forgecore-app`：18 个测试，包含迁移与 RLS、核心流程、幂等长路径回归、Outbox 字符串 aggregateId、Temporal 工作流、本地运行恢复与孤儿运行恢复。
 
 启用真实 DSH 可选测试：
 
@@ -482,7 +502,7 @@ pnpm test
 pnpm build
 ```
 
-结果：类型检查通过，Vitest **7 个测试通过**（覆盖登录提交、空响应 API 兼容、幂等请求头与状态标签等），Vite 生产构建通过。Vite 对 ant-design-vue 大 chunk 的警告不是构建失败。
+结果：类型检查通过，Vitest **10 个测试通过**（覆盖登录提交、空响应 API 兼容、幂等请求头、状态标签与 Markdown 渲染等），Vite 生产构建通过。Vite 对 ant-design-vue 大 chunk 的警告不是构建失败。
 
 ### 10.3 端到端真实验证
 

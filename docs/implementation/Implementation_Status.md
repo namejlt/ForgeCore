@@ -126,3 +126,20 @@ pnpm build
 - 生成项目独立验证：`npm test` 24 项通过、`npm run build` 生成 15 个静态页面、`npm run test:e2e` 8 项 Playwright E2E 通过；另用真实 Chrome 通过本地静态服务访问首页、详情、标签筛选，并在 375/768/1280 视口确认无横向溢出、无 page/console error。
 - ForgeCore Run UI 真实验证：运行详情显示“已完成”、3 个节点真实输出与 Git 提交 `34804aa49 · 已推送`，无 page/console error；证据保存于 `.forgecore-data/forgecore-run-ui-result.json`、`generated-blog-browser-result.json` 与相关截图。
 - 自动化回归：后端全量 Maven 测试通过（0 failures / 0 errors，1 个可选真实 DSH 测试默认跳过）；前端 `pnpm typecheck`、7 项 Vitest、`pnpm build` 全部通过。
+
+## 2026-12-22 四项 LoopForge 交互修复
+
+- 对话与运行 Markdown：新增安全的轻量 Markdown 渲染器与 `MarkdownContent` 组件，支持标题、列表、任务列表、粗体/斜体、行内代码、代码块、引用、表格与链接；工作台消息、任务描述、运行节点摘要和审批依据统一渲染，运行分析节点的 PRD JSON 会自动提取 `prdMarkdown` 展示。
+- 运行进度一致性：运行时会为 start/end/quality_gate 等确定性节点写入节点执行记录，条件跳过节点写入 skipped；新增 V009 数据修复迁移，回填历史已完成运行缺失的控制/质量节点、修正残余 running 节点并关闭终态运行的陈旧审批。已完成运行节点进度与流程定义一致，UI 增加状态/节点不一致保护提示。
+- 单栏伸缩侧边栏：移除旧 56px 图标栏与 304px 二级侧栏并存结构，统一为单个可折叠侧栏；折叠时只保留图标与图标提示，展开时显示图标和完整菜单，状态持久化到 localStorage。
+- 审批上下文：审批 API 详情补充 run、project、requirement（含 PRD/验收标准）、workflow 快照、节点执行、待审产物、审批历史和 decisionPayload；审批页重做为 LoopForge 风格双栏工作台，支持查看流程节点进度、任务内容、上游输出、PRD、产物原文、历史并在同一页面完成决策，审批表单固定在底部且内容区独立滚动。
+- 真实验证：后端 Maven 全量测试通过；前端 typecheck、10 项 Vitest、生产构建通过；真实 Chrome 验证四项修复均通过，页面异常与控制台错误为 0，证据见 `.forgecore-data/four-fixes-browser-result.json` 与 `.forgecore-data/fix-0*.png`。
+
+## 2026-12-23 待确认同步与本地恢复补完
+
+- “待我确认”红点改为由真实待办数量驱动：登录后、路由切换、15 秒轮询以及审批操作后同步刷新；待办为空时红点立即消失，登出时归零。后端 pending 查询同时过滤已完成、失败、取消和终止运行的陈旧审批。
+- 修复审批通过后本地运行永久阻塞：根因是 API 重启丢失 `LocalWorkflowStarter` 内存控制对象，Outbox 的审批信号找不到控制对象后被忽略。新增节点投影恢复状态、无控制对象时自动恢复执行、启动时 `LocalRunRecovery` 扫描孤儿运行，并自动跳过已成功/已跳过节点。
+- 流程工作台补齐多本地仓库选择并随会话运行传给后端；工作流校验新增 `maxAttempts` / `joinRule` 合法性检查与条件汇合默认规则的明确警告；远程 Runner 补齐节点 `networkAccess` 元数据向 Codex CLI 环境的传递。
+- 顶部全局搜索由占位改为真实索引：可在项目、需求、流程、运行之间搜索并定位目标，目标页支持 URL 参数高亮或打开对应画布/详情；索引 30 秒刷新。
+- 自动化回归：后端全量 Maven 测试通过（0 failures / 0 errors，1 个可选真实 DSH 测试默认跳过）；前端 typecheck、10 项 Vitest、生产构建通过。真实 Chrome 验证侧栏伸缩、红点归零恢复、全局搜索定位、流程 Inspector、5/5 运行详情、Markdown 和审批上下文，页面异常与控制台错误为 0，证据见 `.forgecore-data/loopforge-update-browser-result.json` 与 `.forgecore-data/update-0*.png`。
+- 实跑回归：`5e343206-0f99-453e-9a26-60ef1d9da0e5` 在审批恢复后进入真实 Codex CLI 执行 `implement` 节点，持续生成完整项目代码、单元测试、仿真测试、E2E 与性能脚本；最终命中该历史流程配置的 `timeoutSeconds=1800` 而进入 `blocked`，证明阻塞不再是审批信号丢失。Agent 超时诊断已归一化为 `CLI_TIMEOUT`，节点输出会明确显示 `Agent CLI timed out after ... seconds`，不再只展示 MCP 警告。

@@ -152,6 +152,13 @@ class CoreFlowIntegrationTest {
       assertThat(artifacts.list(org, projectId, "prd.agent", null)).hasSize(1);
       assertThat(jdbc.queryForObject("SELECT count(*) FROM forgecore.fc_model_usage WHERE organization_id = ? AND run_id = ?", Integer.class, org, analysis.runId())).isEqualTo(1);
       assertThat(jdbc.queryForObject("SELECT total_tokens FROM forgecore.fc_workflow_run WHERE organization_id = ? AND id = ?", Long.class, org, analysis.runId())).isEqualTo(150L);
+      RunnerLauncher timeoutRunner = (RunnerTask task, java.time.Duration timeout) -> new RunnerResult(124, true, "session-timeout", "", List.of(), Map.of(), "MCP context7 authentication warning");
+      AgentExecutionService timeoutAgents = new AgentExecutionService(db, json, timeoutRunner, workspaces, artifacts, quality, requirements);
+      var timedOut = timeoutAgents.execute(org, new SopActivities.NodeTask(org, analysis.runId(), "timeout-agent", "agent", agentVersionId, Map.of("timeoutSeconds", 12)));
+      assertThat(timedOut.status()).isEqualTo("failed");
+      assertThat(String.valueOf(timedOut.output().get("message"))).contains("timed out after 12 seconds").contains("MCP context7 authentication warning");
+      assertThat(timedOut.output()).containsEntry("timedOut", true).containsEntry("timeoutSeconds", 12L);
+      assertThat(jdbc.queryForObject("SELECT error_code FROM forgecore.fc_node_execution WHERE run_id = ? AND node_key = 'timeout-agent'", String.class, analysis.runId())).isEqualTo("CLI_TIMEOUT");
       Path secondBare = createBareRepository(tempDir.resolve("repo2"));
       var secondRepository = repositories.link(org, admin, projectId, new RepositoryService.LinkRepository("https://gitlab.example.test", 43, "team", "team/core-ui", secondBare.toString(), "https://gitlab.example.test/team/core-ui", "main", "env:TEST_GITLAB", null, "frontend", false));
       var multiWorkspace = workspaces.prepare(org, projectId, UUID.randomUUID(), UUID.randomUUID(), List.of(repository.id(), secondRepository.id()));
@@ -187,6 +194,10 @@ class CoreFlowIntegrationTest {
       quality.recordExecution(org, admin, new QualityService.ExecutionRequest(projectId, analysis.runId(), testCase.id(), "api", "passed", 10L, null, null, Map.of(), Instant.now(), Instant.now().plusMillis(10)));
 
       assertThat(approvals.pending(org, admin, false)).extracting(m -> m.get("id")).contains(approvalId);
+      var approvalContext = approvals.detail(org, approvalId);
+      assertThat(approvalContext).containsKeys("approval", "run", "project", "requirement", "workflow", "nodes", "artifacts", "history");
+      assertThat(approvalContext.get("workflow")).isInstanceOf(java.util.Map.class);
+      assertThat(approvalContext.get("nodes")).isInstanceOf(java.util.List.class);
       jdbc.update("UPDATE forgecore.fc_approval SET due_at = now() - interval '1 minute' WHERE id = ?", approvalId);
       assertThat(approvals.escalateOverdue(org)).isEqualTo(1);
       var requestedInfo = approvals.decide(org, admin, false, approvalId, new ApprovalService.DecideRequest("provide_information", "need detail", null, null, null, "Need acceptance detail", null, null));

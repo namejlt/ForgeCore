@@ -11,7 +11,7 @@ class DatabaseMigrationIntegrationTest {
   @Test void appliesPostgresMigrationsAndEnforcesOrganizationRls() throws Exception {
     try (EmbeddedPostgres pg = EmbeddedPostgres.builder().start()) {
       JdbcTemplate admin = new JdbcTemplate(pg.getPostgresDatabase());
-      for (String migration : List.of("V001__forgecore_core_schema.sql", "V002__row_level_security.sql", "V003__local_identity_and_approval.sql", "V004__knowledge_pgvector.sql", "V005__quality_delivery_and_gitlab.sql", "V006__function_search_path_hardening.sql", "V007__requirement_attachments.sql", "V008__loopforge_workspace.sql")) admin.execute(new ClassPathResource("db/migration/" + migration).getContentAsString(StandardCharsets.UTF_8));
+      for (String migration : List.of("V001__forgecore_core_schema.sql", "V002__row_level_security.sql", "V003__local_identity_and_approval.sql", "V004__knowledge_pgvector.sql", "V005__quality_delivery_and_gitlab.sql", "V006__function_search_path_hardening.sql", "V007__requirement_attachments.sql", "V008__loopforge_workspace.sql", "V009__reconcile_run_node_projection.sql")) admin.execute(new ClassPathResource("db/migration/" + migration).getContentAsString(StandardCharsets.UTF_8));
       admin.execute("CREATE ROLE forgecore_app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS");
       admin.execute("GRANT USAGE ON SCHEMA forgecore TO forgecore_app");
       admin.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA forgecore TO forgecore_app");

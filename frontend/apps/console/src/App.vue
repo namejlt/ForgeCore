@@ -1,16 +1,36 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { theme as antTheme } from 'ant-design-vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from './components/AppIcon.vue'
 import { useAuthStore } from './stores/auth'
+import { useApprovalStore } from './stores/approvals'
+import { apiFetch } from './services/api'
+
+interface SearchItem {
+  id: string
+  kind: 'project' | 'requirement' | 'workflow' | 'run'
+  kindLabel: string
+  title: string
+  subtitle: string
+  to: string
+}
 
 const auth = useAuthStore()
+const approvalStore = useApprovalStore()
 const route = useRoute()
 const router = useRouter()
 const showShell = computed(() => route.path !== '/login')
 const theme = ref(localStorage.getItem('forgecore.theme') ?? 'light')
 const sidebarCollapsed = ref(localStorage.getItem('forgecore.sidebarCollapsed') === '1')
+const searchInput = ref<HTMLInputElement | null>(null)
+const searchQuery = ref('')
+const searchOpen = ref(false)
+const searchLoading = ref(false)
+const searchLoaded = ref(false)
+let searchLoadedAt = 0
+let searchBlurTimer: number | undefined
+const searchIndex = ref<SearchItem[]>([])
 
 const nav = [
   { path: '/dashboard', label: '对话工作台', icon: 'chat', group: '工作台' },
@@ -36,15 +56,13 @@ const groups = computed(() => {
   })
   return Array.from(map.entries()).map(([name, items]) => ({ name, items }))
 })
-const railNav = [
-  { path: '/dashboard', icon: 'home', label: '工作台' },
-  { path: '/workflows', icon: 'workflow', label: '流程编排' },
-  { path: '/runs', icon: 'run', label: '运行记录' },
-  { path: '/approvals', icon: 'approval', label: '待我确认' },
-  { path: '/projects', icon: 'folder', label: '项目与仓库' },
-]
 const pageTitle = computed(() => String(route.meta.title ?? nav.find((item) => item.path === route.path)?.label ?? 'ForgeCore'))
 const fullBleed = computed(() => route.meta.fullBleed === true)
+const searchResults = computed(() => {
+  const keyword = searchQuery.value.trim().toLowerCase()
+  if (!keyword) return searchIndex.value.slice(0, 8)
+  return searchIndex.value.filter((item) => (item.title + ' ' + item.subtitle + ' ' + item.id).toLowerCase().includes(keyword)).slice(0, 10)
+})
 const themeConfig = computed(() => ({
   algorithm: theme.value === 'dark' ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm,
   token: {
@@ -63,6 +81,103 @@ watch(theme, (value) => {
   localStorage.setItem('forgecore.theme', value)
 }, { immediate: true })
 watch(sidebarCollapsed, (value) => localStorage.setItem('forgecore.sidebarCollapsed', value ? '1' : '0'))
+let approvalPoll: number | undefined
+async function loadSearchIndex() {
+  if (searchLoading.value || !auth.authenticated) return
+  if (searchLoaded.value && Date.now() - searchLoadedAt < 30000) return
+  searchLoading.value = true
+  try {
+    const [projects, requirements, workflows, runs] = await Promise.all([
+      apiFetch<Array<{ id: string; projectKey: string; name: string; status: string }>>('/api/v1/projects'),
+      apiFetch<Array<{ id: string; requirementKey: string; title: string; status: string }>>('/api/v1/requirements'),
+      apiFetch<Array<{ id: string; workflowCode: string; name: string; status: string }>>('/api/v1/workflows'),
+      apiFetch<Array<{ id: string; displayName: string; status: string; currentNodeKey?: string }>>('/api/v1/runs'),
+    ])
+    searchIndex.value = [
+      ...projects.map((item) => ({ id: item.id, kind: 'project' as const, kindLabel: '项目', title: item.name, subtitle: item.projectKey + ' · ' + item.status, to: '/projects?projectId=' + encodeURIComponent(item.id) })),
+      ...requirements.map((item) => ({ id: item.id, kind: 'requirement' as const, kindLabel: '需求', title: item.title, subtitle: item.requirementKey + ' · ' + item.status, to: '/requirements?requirementId=' + encodeURIComponent(item.id) })),
+      ...workflows.map((item) => ({ id: item.id, kind: 'workflow' as const, kindLabel: '流程', title: item.name, subtitle: item.workflowCode + ' · ' + item.status, to: '/workflows?workflowId=' + encodeURIComponent(item.id) })),
+      ...runs.map((item) => ({ id: item.id, kind: 'run' as const, kindLabel: '运行', title: item.displayName, subtitle: item.status + (item.currentNodeKey ? ' · ' + item.currentNodeKey : ''), to: '/runs?runId=' + encodeURIComponent(item.id) })),
+    ]
+    searchLoaded.value = true
+    searchLoadedAt = Date.now()
+  } catch {
+    searchLoaded.value = false
+  } finally {
+    searchLoading.value = false
+  }
+}
+function searchIcon(kind: SearchItem['kind']) {
+  return kind === 'run' ? 'run' : kind === 'workflow' ? 'workflow' : kind === 'project' ? 'folder' : 'requirement'
+}
+function clearSearchBlurTimer() {
+  if (searchBlurTimer) {
+    window.clearTimeout(searchBlurTimer)
+    searchBlurTimer = undefined
+  }
+}
+function focusSearch() {
+  clearSearchBlurTimer()
+  searchOpen.value = true
+  void loadSearchIndex()
+}
+function closeSearch() {
+  clearSearchBlurTimer()
+  searchOpen.value = false
+  searchQuery.value = ''
+}
+function openSearchItem(item: SearchItem) {
+  closeSearch()
+  void router.push(item.to)
+}
+function openFirstSearchResult() {
+  const item = searchResults.value[0]
+  if (item) openSearchItem(item)
+}
+function onSearchFocusOut(event: FocusEvent) {
+  const current = event.currentTarget as HTMLElement
+  const next = event.relatedTarget as Node | null
+  if (next && current.contains(next)) return
+  searchBlurTimer = window.setTimeout(() => {
+    searchOpen.value = false
+    searchBlurTimer = undefined
+  }, 120)
+}
+function onGlobalShortcut(event: KeyboardEvent) {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    searchInput.value?.focus()
+    focusSearch()
+  }
+}
+function refreshApprovals() {
+  if (showShell.value && auth.authenticated) void approvalStore.refresh()
+}
+onMounted(() => {
+  refreshApprovals()
+  approvalPoll = window.setInterval(refreshApprovals, 15000)
+  window.addEventListener('keydown', onGlobalShortcut)
+})
+onBeforeUnmount(() => {
+  if (approvalPoll) window.clearInterval(approvalPoll)
+  clearSearchBlurTimer()
+  window.removeEventListener('keydown', onGlobalShortcut)
+})
+watch(() => route.path, (path) => {
+  if (path !== '/login') window.setTimeout(refreshApprovals, 120)
+})
+watch(() => auth.authenticated, (authenticated) => {
+  if (authenticated) {
+    void approvalStore.refresh()
+    searchLoaded.value = false
+  } else {
+    approvalStore.setPendingCount(0)
+    searchIndex.value = []
+    searchLoaded.value = false
+    searchLoadedAt = 0
+    closeSearch()
+  }
+})
 function toggleTheme() { theme.value = theme.value === 'dark' ? 'light' : 'dark' }
 function toggleSidebar() { sidebarCollapsed.value = !sidebarCollapsed.value }
 function isActive(path: string) { return route.path === path || (path === '/dashboard' && route.path === '/workbench') }
@@ -74,80 +189,64 @@ const avatarText = computed(() => displayName.value.slice(0, 1).toUpperCase())
 <template>
   <a-config-provider :theme="themeConfig">
     <div v-if="showShell" class="fc-app" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
-      <aside class="fc-rail">
-        <button class="fc-rail-logo" title="ForgeCore" @click="router.push('/dashboard')">F</button>
-        <div class="fc-rail-main">
-          <button
-            v-for="item in railNav"
-            :key="item.path"
-            class="fc-rail-btn"
-            :class="{ active: isActive(item.path) }"
-            :title="item.label"
-            @click="router.push(item.path)"
-          >
-            <AppIcon :name="item.icon" :size="19" />
+      <aside class="fc-sidebar">
+        <div class="fc-brand">
+          <button class="fc-brand-mark" :title="sidebarCollapsed ? '展开侧栏' : '返回工作台'" @click="sidebarCollapsed ? toggleSidebar() : router.push('/dashboard')">
+            <span class="fc-brand-dot" />
+            <span class="fc-brand-ring" />
           </button>
-        </div>
-        <div class="fc-rail-bottom">
-          <button class="fc-rail-btn" title="切换主题" @click="toggleTheme">
-            <AppIcon :name="theme === 'dark' ? 'sun' : 'moon'" :size="18" />
-          </button>
-          <button class="fc-rail-btn" title="退出登录" @click="logout">
-            <AppIcon name="logout" :size="18" />
-          </button>
-        </div>
-      </aside>
-
-      <div class="fc-sidebar-wrap">
-        <aside class="fc-sidebar">
-          <div class="fc-brand">
-            <span class="fc-brand-mark">
-              <span class="fc-brand-dot" />
-              <span class="fc-brand-ring" />
-            </span>
-            <div class="fc-brand-copy">
-              <b>ForgeCore</b>
-              <small>把想法，变成下一步。</small>
-            </div>
-            <button class="fc-icon-btn" title="折叠侧栏" @click="toggleSidebar">
-              <AppIcon name="panel" :size="17" />
-            </button>
+          <div v-if="!sidebarCollapsed" class="fc-brand-copy">
+            <b>ForgeCore</b>
+            <small>把想法，变成下一步。</small>
           </div>
-          <router-link class="fc-new-chat" to="/dashboard">
-            <AppIcon name="plus" :size="17" />
-            <span>新对话</span>
-            <kbd>N</kbd>
-          </router-link>
-          <nav class="fc-nav">
-            <section v-for="group in groups" :key="group.name" class="fc-nav-group">
-              <div class="fc-nav-title">{{ group.name }}</div>
-              <router-link
-                v-for="item in group.items"
-                :key="item.path"
-                class="fc-nav-item"
-                :class="{ active: isActive(item.path) }"
-                :to="item.path"
-              >
-                <AppIcon :name="item.icon" :size="17" />
-                <span>{{ item.label }}</span>
-                <span v-if="item.path === '/approvals'" class="fc-nav-dot" />
-              </router-link>
-            </section>
-          </nav>
-          <div class="fc-sidebar-foot">
-            <div class="fc-user-chip">
-              <span class="fc-avatar">{{ avatarText }}</span>
-              <div>
-                <b>{{ displayName }}</b>
-                <small>本地工作区</small>
-              </div>
+          <button v-if="!sidebarCollapsed" class="fc-icon-btn fc-sidebar-toggle" title="折叠侧栏" @click="toggleSidebar">
+            <AppIcon name="panel" :size="17" />
+          </button>
+        </div>
+
+        <router-link class="fc-new-chat" to="/dashboard" :title="sidebarCollapsed ? '新对话' : undefined">
+          <AppIcon name="plus" :size="17" />
+          <span v-if="!sidebarCollapsed">新对话</span>
+          <kbd v-if="!sidebarCollapsed">N</kbd>
+        </router-link>
+
+        <nav class="fc-nav">
+          <section v-for="group in groups" :key="group.name" class="fc-nav-group">
+            <div v-if="!sidebarCollapsed" class="fc-nav-title">{{ group.name }}</div>
+            <div v-else class="fc-nav-separator" />
+            <router-link
+              v-for="item in group.items"
+              :key="item.path"
+              class="fc-nav-item"
+              :class="{ active: isActive(item.path), 'has-dot': item.path === '/approvals' && approvalStore.pendingCount > 0 }"
+              :to="item.path"
+              :title="sidebarCollapsed ? item.label : undefined"
+            >
+              <AppIcon :name="item.icon" :size="17" />
+              <span v-if="!sidebarCollapsed" class="fc-nav-label">{{ item.label }}</span>
+              <span v-if="item.path === '/approvals' && approvalStore.pendingCount > 0" class="fc-nav-dot" :title="approvalStore.pendingCount + ' 条待确认'" />
+            </router-link>
+          </section>
+        </nav>
+
+        <div class="fc-sidebar-foot">
+          <div class="fc-user-chip" :title="sidebarCollapsed ? displayName : undefined">
+            <span class="fc-avatar">{{ avatarText }}</span>
+            <div v-if="!sidebarCollapsed">
+              <b>{{ displayName }}</b>
+              <small>本地工作区</small>
             </div>
+          </div>
+          <div class="fc-sidebar-actions">
+            <button class="fc-icon-btn" title="切换主题" @click="toggleTheme">
+              <AppIcon :name="theme === 'dark' ? 'sun' : 'moon'" :size="17" />
+            </button>
             <button class="fc-icon-btn" title="退出登录" @click="logout">
               <AppIcon name="logout" :size="17" />
             </button>
           </div>
-        </aside>
-      </div>
+        </div>
+      </aside>
 
       <main class="fc-main">
         <header class="fc-topbar">
@@ -157,10 +256,28 @@ const avatarText = computed(() => displayName.value.slice(0, 1).toUpperCase())
           <div class="fc-page-context">
             <b>{{ pageTitle }}</b>
           </div>
-          <div class="fc-search">
-            <AppIcon name="search" :size="16" />
-            <span>搜索需求、运行、流程或 Agent</span>
-            <kbd>Ctrl K</kbd>
+          <div class="fc-search-wrap" @focusout="onSearchFocusOut">
+            <label class="fc-search">
+              <AppIcon name="search" :size="16" />
+              <input ref="searchInput" v-model="searchQuery" aria-label="全局搜索" placeholder="搜索项目、需求、流程或运行" @focus="focusSearch" @keydown.esc.prevent="closeSearch" @keydown.enter.prevent="openFirstSearchResult" />
+              <kbd>Ctrl K</kbd>
+            </label>
+            <div v-if="searchOpen" class="fc-search-pop">
+              <div class="fc-search-pop-head">
+                <span>{{ searchQuery.trim() ? '搜索结果' : '快速跳转' }}</span>
+                <small><kbd>Enter</kbd> 打开 · <kbd>Esc</kbd> 关闭</small>
+              </div>
+              <div v-if="searchLoading" class="fc-search-state">正在建立索引…</div>
+              <template v-else-if="searchResults.length">
+                <button v-for="item in searchResults" :key="item.kind + item.id" class="fc-search-result" @click="openSearchItem(item)">
+                  <span class="fc-search-result-icon"><AppIcon :name="searchIcon(item.kind)" :size="15" /></span>
+                  <span class="fc-search-result-copy"><b>{{ item.title }}</b><small>{{ item.subtitle }}</small></span>
+                  <span class="fc-chip">{{ item.kindLabel }}</span>
+                </button>
+              </template>
+              <div v-else-if="searchQuery.trim()" class="fc-search-state">没有匹配项目、需求、流程或运行。</div>
+              <div v-else class="fc-search-state">输入关键词搜索项目、需求、流程和运行。</div>
+            </div>
           </div>
           <div class="fc-top-spacer" />
           <div class="fc-mode-pill"><span class="fc-live-dot" />本地模式</div>

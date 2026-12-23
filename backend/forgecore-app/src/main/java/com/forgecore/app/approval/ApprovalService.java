@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class ApprovalService {
   private static final TypeReference<Map<String,Object>> MAP = new TypeReference<>() {};
+  private static final TypeReference<List<Object>> LIST = new TypeReference<>() {};
   private final TenantDatabase db; private final ObjectMapper json;
   public ApprovalService(TenantDatabase db, ObjectMapper json) { this.db = db; this.json = json; }
   public UUID createPending(UUID org, UUID runId, String nodeKey, String approvalCode, String approvalType) { return createPending(org, runId, nodeKey, approvalCode, approvalType, 0); }
@@ -29,9 +30,28 @@ public class ApprovalService {
     });
   }
   public List<Map<String,Object>> pending(UUID org, UUID user, boolean admin) {
-    return db.inTenant(org, jdbc -> admin
-      ? ApiMaps.camel(jdbc.queryForList("SELECT id, project_id, run_id, approval_code, approval_type, status, approver_user_id, comment, due_at, created_at FROM forgecore.fc_approval WHERE organization_id = ? AND status IN ('pending','escalated','information_required') ORDER BY due_at NULLS LAST, created_at", org))
-      : ApiMaps.camel(jdbc.queryForList("SELECT a.id, a.project_id, a.run_id, a.approval_code, a.approval_type, a.status, a.approver_user_id, a.comment, a.due_at, a.created_at FROM forgecore.fc_approval a WHERE a.organization_id = ? AND a.status IN ('pending','escalated','information_required') AND (a.status = 'information_required' OR a.approver_user_id IS NULL OR a.approver_user_id = ?) AND EXISTS (SELECT 1 FROM forgecore.fc_project_member m WHERE m.organization_id = a.organization_id AND m.project_id = a.project_id AND m.user_id = ?) ORDER BY a.due_at NULLS LAST, a.created_at", org, user, user)));
+    return db.inTenant(org, jdbc -> {
+      String select = """
+          SELECT a.id, a.project_id, a.run_id, a.approval_code, a.approval_type, a.status,
+                 a.approver_user_id, a.comment, a.due_at, a.created_at,
+                 r.display_name AS run_name, r.status AS run_status, r.current_node_key,
+                 r.requirement_id, p.name AS project_name, p.project_key,
+                 req.title AS requirement_title, req.requirement_key
+          FROM forgecore.fc_approval a
+          JOIN forgecore.fc_workflow_run r ON r.organization_id = a.organization_id AND r.id = a.run_id
+          JOIN forgecore.fc_project p ON p.organization_id = a.organization_id AND p.id = a.project_id
+          LEFT JOIN forgecore.fc_requirement req ON req.organization_id = a.organization_id AND req.id = r.requirement_id
+          WHERE a.organization_id = ?
+            AND a.status IN ('pending','escalated','information_required')
+            AND r.status NOT IN ('completed','cancelled','failed','terminated')
+          """;
+      if (admin) return ApiMaps.camel(jdbc.queryForList(select + " ORDER BY a.due_at NULLS LAST, a.created_at", org));
+      return ApiMaps.camel(jdbc.queryForList(select + """
+            AND (a.status = 'information_required' OR a.approver_user_id IS NULL OR a.approver_user_id = ?)
+            AND EXISTS (SELECT 1 FROM forgecore.fc_project_member m WHERE m.organization_id = a.organization_id AND m.project_id = a.project_id AND m.user_id = ?)
+            ORDER BY a.due_at NULLS LAST, a.created_at
+          """, org, user, user));
+    });
   }
   public Map<String,Object> decide(UUID org, UUID user, boolean admin, UUID approvalId, DecideRequest request) {
     if (request == null || request.decision() == null) throw new IllegalArgumentException("decision is required");
@@ -81,7 +101,117 @@ public class ApprovalService {
     });
   }
   public int escalateOverdue(UUID org) { return db.inTenant(org, jdbc -> { List<Map<String,Object>> overdue = jdbc.queryForList("SELECT id, project_id, run_id, requested_by FROM forgecore.fc_approval WHERE organization_id = ? AND status = 'pending' AND due_at IS NOT NULL AND due_at < now() FOR UPDATE SKIP LOCKED", org); for (Map<String,Object> row : overdue) { UUID id = (UUID) row.get("id"); jdbc.update("UPDATE forgecore.fc_approval SET status = 'escalated', decision_payload = jsonb_set(COALESCE(decision_payload, '{}'::jsonb), '{timeoutEscalated}', 'true'::jsonb, true) WHERE organization_id = ? AND id = ? AND status = 'pending'", org, id); jdbc.update("INSERT INTO forgecore.fc_audit_event(organization_id, project_id, actor_type, actor_id, action, resource_type, resource_id, run_id, metadata) VALUES (?, ?, 'system', NULL, 'approval.timeout_escalated', 'approval', ?, ?, ?::jsonb)", org, row.get("project_id"), id, row.get("run_id"), write(Map.of("timeoutEscalated", true))); UUID requester = asUuid(row.get("requested_by")); if (requester != null) notify(jdbc, org, requester, "approval_timeout_escalated", "Approval timed out", "Approval " + id + " was escalated after timeout; it was not auto-approved", "approval", id.toString()); } return overdue.size(); }); }
-  public Map<String,Object> detail(UUID org, UUID approvalId) { return db.inTenant(org, jdbc -> { Map<String,Object> approval = approvalView(jdbc, org, approvalId); List<Map<String,Object>> history = jdbc.queryForList("SELECT id, action, actor_type, actor_id, run_id, metadata, occurred_at FROM forgecore.fc_audit_event WHERE organization_id = ? AND resource_type = 'approval' AND resource_id = ? ORDER BY occurred_at DESC", org, approvalId.toString()); Map<String,Object> result = new LinkedHashMap<>(); result.put("approval", approval); result.put("history", ApiMaps.camel(history)); return result; }); }
+  public Map<String,Object> detail(UUID org, UUID approvalId) {
+    return db.inTenant(org, jdbc -> {
+      Map<String,Object> approval = approvalView(jdbc, org, approvalId);
+      UUID runId = asUuid(approval.get("runId"));
+      UUID projectId = asUuid(approval.get("projectId"));
+
+      Map<String,Object> run = new LinkedHashMap<>();
+      UUID requirementId = null;
+      UUID workflowVersionId = null;
+      if (runId != null) {
+        Map<String,Object> rawRun = jdbc.queryForList("SELECT id, display_name, status, current_node_key, project_id, requirement_id, workflow_version_id, created_at, started_at, completed_at, total_tokens, total_cost FROM forgecore.fc_workflow_run WHERE organization_id = ? AND id = ?", org, runId).stream().findFirst().orElse(null);
+        if (rawRun != null) {
+          run = ApiMaps.camel(rawRun);
+          requirementId = asUuid(rawRun.get("requirement_id"));
+          workflowVersionId = asUuid(rawRun.get("workflow_version_id"));
+        }
+      }
+
+      Map<String,Object> project = new LinkedHashMap<>();
+      if (projectId != null) {
+        project = jdbc.queryForList("SELECT id, project_key, name, description, status FROM forgecore.fc_project WHERE organization_id = ? AND id = ?", org, projectId).stream().findFirst().map(ApiMaps::camel).orElseGet(LinkedHashMap::new);
+      }
+
+      Map<String,Object> requirement = new LinkedHashMap<>();
+      if (requirementId != null) {
+        Map<String,Object> rawRequirement = jdbc.queryForList("""
+            SELECT r.id, r.requirement_key, r.title, r.requirement_type, r.priority, r.status, r.current_version_no,
+                   v.version_no, v.prd_markdown, v.raw_input::text AS raw_input,
+                   v.acceptance_criteria::text AS acceptance_criteria, v.user_stories::text AS user_stories,
+                   v.open_questions::text AS open_questions, v.quality_summary::text AS quality_summary
+            FROM forgecore.fc_requirement r
+            LEFT JOIN forgecore.fc_requirement_version v
+              ON v.organization_id = r.organization_id AND v.requirement_id = r.id AND v.version_no = r.current_version_no
+            WHERE r.organization_id = ? AND r.id = ?
+            """, org, requirementId).stream().findFirst().orElse(null);
+        if (rawRequirement != null) {
+          requirement = ApiMaps.camel(rawRequirement);
+          requirement.put("rawInput", readMap(rawRequirement.get("raw_input")));
+          requirement.put("acceptanceCriteria", readList(rawRequirement.get("acceptance_criteria")));
+          requirement.put("userStories", readList(rawRequirement.get("user_stories")));
+          requirement.put("openQuestions", readList(rawRequirement.get("open_questions")));
+          requirement.put("qualitySummary", readMap(rawRequirement.get("quality_summary")));
+        }
+      }
+
+      Map<String,Object> workflow = new LinkedHashMap<>();
+      if (workflowVersionId != null) {
+        Map<String,Object> rawWorkflow = jdbc.queryForList("""
+            SELECT w.id, w.workflow_code, w.name, w.category, v.id AS version_id, v.version_no,
+                   v.status AS version_status, v.spec_json::text AS spec_json
+            FROM forgecore.fc_workflow_version v
+            JOIN forgecore.fc_workflow_definition w ON w.organization_id = v.organization_id AND w.id = v.workflow_id
+            WHERE v.organization_id = ? AND v.id = ?
+            """, org, workflowVersionId).stream().findFirst().orElse(null);
+        if (rawWorkflow != null) {
+          workflow = ApiMaps.camel(rawWorkflow);
+          workflow.put("spec", readMap(rawWorkflow.get("spec_json")));
+        }
+      }
+
+      List<Map<String,Object>> nodes = runId == null ? List.of() : ApiMaps.camel(jdbc.queryForList("""
+          SELECT id, node_key, node_type, iteration_no, status, retry_count,
+                 input_snapshot::text AS input_snapshot, output_snapshot::text AS output_snapshot,
+                 error_code, error_message, started_at, completed_at
+          FROM forgecore.fc_node_execution
+          WHERE organization_id = ? AND run_id = ?
+          ORDER BY created_at, id
+          """, org, runId));
+
+      List<Map<String,Object>> artifacts = new ArrayList<>();
+      if (runId != null) {
+        List<Map<String,Object>> rawArtifacts = jdbc.queryForList("""
+            SELECT id, artifact_key, artifact_type, name, version_no, content_type, file_size_bytes,
+                   checksum, metadata::text AS metadata, source_node_key, created_at
+            FROM forgecore.fc_artifact
+            WHERE organization_id = ? AND run_id = ?
+            ORDER BY created_at DESC
+            """, org, runId);
+        for (Map<String,Object> raw : rawArtifacts) {
+          Map<String,Object> artifact = ApiMaps.camel(raw);
+          artifact.put("metadata", readMap(raw.get("metadata")));
+          artifact.put("contentUrl", "/api/v1/artifacts/" + raw.get("id") + "/content");
+          artifacts.add(artifact);
+        }
+      }
+
+      List<Map<String,Object>> history = new ArrayList<>();
+      List<Map<String,Object>> rawHistory = jdbc.queryForList("""
+          SELECT id, action, actor_type, actor_id, run_id, metadata::text AS metadata, occurred_at
+          FROM forgecore.fc_audit_event
+          WHERE organization_id = ? AND resource_type = 'approval' AND resource_id = ?
+          ORDER BY occurred_at DESC
+          """, org, approvalId.toString());
+      for (Map<String,Object> raw : rawHistory) {
+        Map<String,Object> event = ApiMaps.camel(raw);
+        event.put("metadata", readMap(raw.get("metadata")));
+        history.add(event);
+      }
+
+      Map<String,Object> result = new LinkedHashMap<>();
+      result.put("approval", approval);
+      result.put("run", run);
+      result.put("project", project);
+      result.put("requirement", requirement);
+      result.put("workflow", workflow);
+      result.put("nodes", nodes);
+      result.put("artifacts", artifacts);
+      result.put("history", history);
+      return result;
+    });
+  }
   public Map<String,Object> respondInformation(UUID org, UUID user, boolean admin, UUID approvalId, InformationRequest request) {
     if (request == null || request.response() == null || request.response().isBlank()) throw new IllegalArgumentException("response is required");
     return db.inTenant(org, jdbc -> {
@@ -100,8 +230,14 @@ public class ApprovalService {
   private void notifyRequester(JdbcTemplate jdbc, UUID org, Map<String,Object> approval, String request) { Object requester = jdbc.queryForObject("SELECT started_by FROM forgecore.fc_workflow_run WHERE organization_id = ? AND id = ?", UUID.class, org, approval.get("run_id")); if (requester != null) notify(jdbc, org, (UUID) requester, "approval_information_requested", "Approval information requested", request == null ? "Additional approval information is required" : request, "approval", String.valueOf(approval.get("id"))); }
   private void notify(JdbcTemplate jdbc, UUID org, UUID user, String type, String title, String body, String resourceType, String resourceId) { jdbc.update("INSERT INTO forgecore.fc_notification(id, organization_id, user_id, notification_type, title, body, resource_type, resource_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", UUID.randomUUID(), org, user, type, title, body, resourceType, resourceId); }
   private void requireMember(JdbcTemplate jdbc, UUID org, UUID projectId, UUID user, boolean admin) { if (admin) return; Integer count = jdbc.queryForObject("SELECT count(*) FROM forgecore.fc_project_member WHERE organization_id = ? AND project_id = ? AND user_id = ?", Integer.class, org, projectId, user); if (count == null || count == 0) throw new AccessDeniedException("User is not a project member"); }
-  private Map<String,Object> approvalView(JdbcTemplate jdbc, UUID org, UUID id) { return ApiMaps.camel(jdbc.queryForList("SELECT id, project_id, run_id, approval_code, approval_type, status, decision, comment, approver_user_id, decision_payload, decided_at FROM forgecore.fc_approval WHERE organization_id = ? AND id = ?", org, id).getFirst()); }
-  private Map<String,Object> readMap(Object value) { if (value == null) return new LinkedHashMap<>(); try { return new LinkedHashMap<>(json.readValue(String.valueOf(value), MAP)); } catch (Exception ex) { throw new IllegalStateException("Invalid approval payload", ex); } }
+  private Map<String,Object> approvalView(JdbcTemplate jdbc, UUID org, UUID id) {
+    Map<String,Object> raw = jdbc.queryForList("SELECT id, project_id, run_id, node_execution_id, approval_code, approval_type, status, decision, comment, approver_user_id, decision_payload::text AS decision_payload, decided_at, due_at, created_at FROM forgecore.fc_approval WHERE organization_id = ? AND id = ?", org, id).getFirst();
+    Map<String,Object> view = ApiMaps.camel(raw);
+    view.put("decisionPayload", readMap(raw.get("decision_payload")));
+    return view;
+  }
+  private Map<String,Object> readMap(Object value) { if (value == null || String.valueOf(value).isBlank()) return new LinkedHashMap<>(); try { return new LinkedHashMap<>(json.readValue(String.valueOf(value), MAP)); } catch (Exception ex) { throw new IllegalStateException("Invalid approval payload", ex); } }
+  private List<Object> readList(Object value) { if (value == null || String.valueOf(value).isBlank()) return List.of(); try { return new ArrayList<>(json.readValue(String.valueOf(value), LIST)); } catch (Exception ex) { return List.of(); } }
   private static GateType gate(String code) { try { return GateType.valueOf(code.substring(0, Math.min(3, code.length())).toUpperCase(Locale.ROOT)); } catch (Exception ex) { return GateType.G01; } }
   private static UUID asUuid(Object value) { return value instanceof UUID id ? id : null; }
   private String write(Object value) { try { return json.writeValueAsString(value == null ? Map.of() : value); } catch (Exception ex) { throw new IllegalArgumentException(ex); } }

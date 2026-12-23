@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { addEdge, ConnectionMode, MiniMap, VueFlow, type Connection, type Edge, type Node } from '@xyflow/vue'
 import '@xyflow/vue/style.css'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import FlowNode from '../components/FlowNode.vue'
 import FlowEdge from '../components/FlowEdge.vue'
@@ -39,6 +39,7 @@ interface GraphSpec { nodes: GraphNode[]; edges: GraphEdge[] }
 interface ValidationIssue { code: string; message: string; severity: string }
 interface ValidationReport { valid: boolean; errors: ValidationIssue[]; warnings: ValidationIssue[] }
 
+const route = useRoute()
 const router = useRouter()
 const flowInstance = ref<any>(null)
 const projects = ref<ProjectRow[]>([])
@@ -74,6 +75,7 @@ const workflowForm = reactive({ projectId: '', workflowCode: '', name: '', categ
 const templateForm = reactive({ projectId: '', templateCode: 'LOCAL-01', executorKind: 'codex', model: '', name: '' })
 const nodeForm = reactive({
   label: '', nodeType: 'AGENT', agentVersionId: '', timeoutSeconds: 900,
+  maxAttempts: 1, joinRule: 'all_success', networkAccess: false,
   command: '', nodePrompt: '', configText: '{}',
 })
 const edgeForm = reactive({ condition: '', label: '' })
@@ -133,6 +135,8 @@ onMounted(async () => {
     templates.value = templateRows
     const savedProject = localStorage.getItem('forgecore.projectId')
     selectedProjectId.value = projectRows.find((item) => item.id === savedProject)?.id ?? projectRows[0]?.id ?? ''
+    const requestedWorkflowId = typeof route.query.workflowId === 'string' ? route.query.workflowId : ''
+    if (requestedWorkflowId) await openRequestedWorkflow(requestedWorkflowId, projectRows)
     await Promise.all([loadWorkflows(), loadAgentVersions(), loadRuns()])
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载流程工作台失败'
@@ -140,6 +144,25 @@ onMounted(async () => {
     loading.value = false
   }
 })
+
+watch(() => route.query.workflowId, (workflowId) => { if (typeof workflowId === 'string' && workflowId) void openRequestedWorkflow(workflowId) })
+
+async function openRequestedWorkflow(workflowId: string, projectRows = projects.value) {
+  try {
+    const allRows = await apiFetch<WorkflowRow[]>('/api/v1/workflows')
+    const requested = allRows.find((item) => item.id === workflowId)
+    if (!requested) return false
+    selectedWorkflowId.value = requested.id
+    if (requested.projectId && requested.projectId !== selectedProjectId.value && projectRows.some((item) => item.id === requested.projectId)) {
+      selectedProjectId.value = requested.projectId
+      return true
+    }
+    await loadWorkflows()
+    return true
+  } catch {
+    return false
+  }
+}
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
@@ -371,6 +394,9 @@ function syncNodeForm() {
     nodeType: data.nodeType || 'AGENT',
     agentVersionId: data.agentVersionId || '',
     timeoutSeconds: data.timeoutSeconds ?? 900,
+    maxAttempts: Number(data.config?.maxAttempts ?? 1) || 1,
+    joinRule: String(data.config?.joinRule ?? 'all_success'),
+    networkAccess: Boolean(data.config?.networkAccess),
     command: String(data.config?.command ?? ''),
     nodePrompt: String(data.config?.prompt ?? data.config?.taskPrompt ?? ''),
     configText: JSON.stringify(data.config ?? {}, null, 2),
@@ -398,6 +424,14 @@ function applyNodeForm() {
   else delete parsed.command
   if (nodeForm.nodePrompt.trim()) parsed.prompt = nodeForm.nodePrompt.trim()
   else delete parsed.prompt
+  const attempts = Math.max(1, Number(nodeForm.maxAttempts) || 1)
+  if (attempts > 1) parsed.maxAttempts = attempts
+  else delete parsed.maxAttempts
+  if (nodeForm.nodeType === 'AGENT') parsed.networkAccess = Boolean(nodeForm.networkAccess)
+  else delete parsed.networkAccess
+  if (nodeForm.joinRule && nodeForm.joinRule !== 'all_success') parsed.joinRule = nodeForm.joinRule
+  else delete parsed.joinRule
+  nodeForm.configText = JSON.stringify(parsed, null, 2)
   node.data = {
     ...node.data,
     label: nodeForm.label.trim() || node.id,
@@ -930,6 +964,14 @@ function agentVersionsForNode() {
               <div class="fc-field"><label>超时（秒）</label><input v-model.number="nodeForm.timeoutSeconds" class="fc-input" type="number" min="1" @change="applyNodeForm" /></div>
               <div class="fc-field"><label>节点 ID</label><input :value="selectedNode.id" class="fc-input" disabled /></div>
             </div>
+            <div class="fd-inspector-row">
+              <div class="fc-field"><label>最多尝试次数</label><input v-model.number="nodeForm.maxAttempts" class="fc-input" type="number" min="1" max="9" @change="applyNodeForm" /><small>失败后按次数自动重试；超过后进入阻塞。</small></div>
+              <div class="fc-field"><label>分支汇合规则</label><select v-model="nodeForm.joinRule" class="fc-select" @change="applyNodeForm"><option value="all_success">全部上游成功</option><option value="none_failed_min_one_success">至少一个上游成功</option></select></div>
+            </div>
+            <label v-if="nodeForm.nodeType === 'AGENT'" class="fd-switch-row">
+              <input v-model="nodeForm.networkAccess" type="checkbox" @change="applyNodeForm" />
+              <span><b>允许 Agent CLI 访问网络</b><small>用于 npm install、本地服务、浏览器 E2E 和本地模型网关；关闭时仍可执行纯离线任务。</small></span>
+            </label>
             <template v-if="['TEST','BUILD','SCRIPT','GIT'].includes(nodeForm.nodeType)">
               <div class="fc-field"><label>执行命令</label><input v-model="nodeForm.command" class="fc-input" placeholder="npm test / npm run build / git status" @change="applyNodeForm" /><small>命令会在真实运行工作区中执行，输出和退出码写入运行证据。</small></div>
             </template>
@@ -1134,6 +1176,11 @@ function agentVersionsForNode() {
 .fd-inspector-title small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fc-muted); font-size: 10.5px; }
 .fc-icon-btn.danger { color: var(--fc-error); }
 .fc-icon-btn.danger:hover { background: color-mix(in srgb, var(--fc-error) 9%, transparent); }
+.fd-switch-row { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; padding: 9px 10px; border: 1px solid var(--fc-border); border-radius: 9px; background: var(--fc-surface-2); cursor: pointer; }
+.fd-switch-row input { margin-top: 2px; accent-color: var(--fc-accent); }
+.fd-switch-row span { display: flex; flex-direction: column; gap: 2px; }
+.fd-switch-row b { color: var(--fc-text-2); font-size: 11px; }
+.fd-switch-row small { color: var(--fc-muted); font-size: 10px; line-height: 1.5; }
 .fd-inspector-body { flex: 1; overflow-y: auto; padding: 13px 15px 24px; display: flex; flex-direction: column; gap: 12px; }
 .fd-inspector-label { padding-bottom: 10px; border-bottom: 1px solid var(--fc-border); font-size: 12px; font-weight: 650; }
 .fd-inspector-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

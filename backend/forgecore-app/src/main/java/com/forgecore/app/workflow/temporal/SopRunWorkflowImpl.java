@@ -16,7 +16,7 @@ public class SopRunWorkflowImpl implements SopRunWorkflow {
     status = new RunWorkflowState("running", null, null);
     outer: for (int i = 0; i < nodes.size(); i++) {
       SopActivities.NodeTask node = nodes.get(i);
-      if (!shouldExecute(node, edges, outputs, hasEdges)) continue;
+      if (!shouldExecute(node, edges, outputs, hasEdges)) { activities.recordNodeSkipped(input.organizationId(), node); continue; }
       if (!waitRunnable(activities, input, node.key())) return;
       status = new RunWorkflowState("running", node.key(), null);
       activities.updateRunStatus(input.organizationId(), input.runId(), "running", node.key());

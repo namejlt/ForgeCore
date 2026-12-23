@@ -34,6 +34,7 @@ public final class RunnerMain {
  if (catalog != null && !catalog.isBlank()) env.put("FORGECORE_CODEX_MODEL_CATALOG", catalog);
  apiKey = System.getenv("CODEX_API_KEY");
  }
+ applyMetadata(env, task);
  CliInvocation invocation = new CliInvocation(task.attemptId(), task.prompt(), task.systemPrompt(), workspace, privateHome, binary, task.model(), task.effort(), task.codexSandboxMode() == null ? "workspace-write" : task.codexSandboxMode(), task.resumeSessionId(), apiKey, env, task.mcpServers());
  PreparedCommand command = provider.prepare(invocation);
  List<CliEvent> events = new ArrayList<>();
@@ -43,6 +44,10 @@ public final class RunnerMain {
  System.out.println(json.writeValueAsString(result));
  System.out.flush();
  if (result.exitCode() != 0 || result.timedOut()) System.exit(result.exitCode() == 0 ? 124 : result.exitCode());
+ }
+ static void applyMetadata(Map<String,String> env, RunnerTask task) {
+  if (task == null || task.metadata() == null) return;
+  if ("true".equalsIgnoreCase(String.valueOf(task.metadata().getOrDefault("networkAccess", "false")))) env.put("FORGECORE_CLI_NETWORK_ACCESS", "true");
  }
  private static String normalizeProvider(String value) {
  if (value == null || value.isBlank()) return "codex";

@@ -64,7 +64,14 @@ public class AgentExecutionService {
     String nodeType = task.type() == null ? "" : task.type().trim().toLowerCase(Locale.ROOT);
     if (COMMAND_NODE_TYPES.contains(nodeType)) return executeCommandNode(org, task, nodeType);
     if ("quality_gate".equals(nodeType)) return executeQualityGate(org, task);
-    if (!"agent".equals(nodeType)) return new SopActivities.NodeResult(task.key(), "succeeded", Map.of("message", "Non-agent node accepted by deterministic runtime"));
+    if (!"agent".equals(nodeType)) {
+      String label = switch (nodeType) { case "start" -> "流程已开始"; case "end" -> "流程已完成"; default -> "确定性节点已完成"; };
+      Map<String,Object> output = new LinkedHashMap<>();
+      output.put("status", "succeeded");
+      output.put("summary", label);
+      output.put("message", label);
+      return persistSyntheticNode(org, task, nodeType, "succeeded", output, null, null);
+    }
     if (task.agentVersionId() == null) return failed(task.key(), "AGENT_VERSION_MISSING", "Agent node must bind an agent version");
 
     ExecutionContext ctx = loadContext(org, task);
@@ -99,20 +106,21 @@ public class AgentExecutionService {
 
     String prompt = buildAgentPrompt(ctx, input, workspaceContext);
     Map<String,String> runnerMetadata = new LinkedHashMap<>();
-    runnerMetadata.put("timeoutSeconds", String.valueOf(task.config().getOrDefault("timeoutSeconds", 1800)));
+    long timeoutSeconds = longValue(task.config().get("timeoutSeconds"), 1800);
+    runnerMetadata.put("timeoutSeconds", String.valueOf(timeoutSeconds));
     runnerMetadata.put("networkAccess", String.valueOf(task.config().getOrDefault("networkAccess", false)));
     RunnerTask runnerTask = new RunnerTask(task.runId(), ctx.attemptId(), ctx.cliKind(), prompt, ctx.systemPrompt(),
         workspaceContext.workspace().toString(), model, effort, sandbox, resume, ctx.secretRef(), List.of(), runnerMetadata);
     RunnerResult result;
     try {
-      result = launcher.launch(runnerTask, Duration.ofSeconds(longValue(task.config().get("timeoutSeconds"), 1800)));
+      result = launcher.launch(runnerTask, Duration.ofSeconds(timeoutSeconds));
     } catch (RuntimeException ex) {
       result = new RunnerResult(1, false, null, "", List.of(), Map.of(), ex.getMessage());
     }
 
     boolean outputValid = true;
     String outputValidationError = null;
-    if (!ctx.outputSchema().isEmpty()) {
+    if (!result.timedOut() && !ctx.outputSchema().isEmpty()) {
       try {
         Object parsedOutput = json.readValue(result.summary() == null ? "" : result.summary(), Object.class);
         List<String> errors = JsonSchemaValidator.validate(ctx.outputSchema(), parsedOutput);
@@ -127,7 +135,14 @@ public class AgentExecutionService {
     }
 
     boolean success = result.exitCode() == 0 && !result.timedOut() && outputValid;
-    String failureMessage = outputValidationError != null ? outputValidationError : result.stderr();
+    String failureMessage;
+    if (result.timedOut()) {
+      String detail = result.stderr() == null ? "" : result.stderr().trim();
+      failureMessage = "Agent CLI timed out after " + timeoutSeconds + " seconds";
+      if (!detail.isBlank()) failureMessage += "; last stderr: " + truncate(detail, 2000);
+    } else {
+      failureMessage = outputValidationError != null ? outputValidationError : result.stderr();
+    }
     GitWorkspaceService.FinalizeResult finalized = null;
     if (success) {
       try {
@@ -153,6 +168,8 @@ public class AgentExecutionService {
     output.put("usage", result.usage());
     output.put("provider", ctx.cliKind());
     output.put("model", model);
+    output.put("timedOut", result.timedOut());
+    if (result.timedOut()) output.put("timeoutSeconds", timeoutSeconds);
     if (!artifactIds.isEmpty()) output.put("artifactIds", artifactIds.stream().map(UUID::toString).toList());
     if (finalized != null) {
       output.put("sourceBranch", finalized.sourceBranch());
@@ -181,15 +198,16 @@ public class AgentExecutionService {
     final String finalFailure = failureMessage;
     final RunnerResult finalResult = result;
     final Map<String,Object> finalOutput = output;
+    final String finalErrorCode = finalSuccess ? null : finalResult.timedOut() ? "CLI_TIMEOUT" : "CLI_EXECUTION_FAILED";
     return db.inTenant(org, jdbc -> {
       String status = finalSuccess ? "succeeded" : finalResult.timedOut() ? "timeout" : "failed";
       long inputTokens = longValue(finalResult.usage().get("input_tokens"), 0);
       long outputTokens = longValue(finalResult.usage().get("output_tokens"), 0);
       BigDecimal costAmount = decimal(firstNonNull(finalResult.usage().get("cost_amount"), finalResult.usage().get("cost_usd")));
       jdbc.update("UPDATE forgecore.fc_execution_attempt SET status = ?, output_summary = ?::jsonb, error_code = ?, error_message = ?, input_tokens = ?, output_tokens = ?, total_cost = ?, completed_at = now() WHERE id = ?",
-          status, write(finalOutput), finalSuccess ? null : "CLI_EXECUTION_FAILED", finalSuccess ? null : finalFailure, inputTokens, outputTokens, costAmount, ctx.attemptId());
+          status, write(finalOutput), finalErrorCode, finalSuccess ? null : finalFailure, inputTokens, outputTokens, costAmount, ctx.attemptId());
       jdbc.update("UPDATE forgecore.fc_node_execution SET status = ?, output_snapshot = ?::jsonb, error_code = ?, error_message = ?, completed_at = now(), updated_at = now() WHERE id = ?",
-          finalSuccess ? "succeeded" : "failed", write(finalOutput), finalSuccess ? null : "CLI_EXECUTION_FAILED", finalSuccess ? null : finalFailure, ctx.nodeExecutionId());
+          finalSuccess ? "succeeded" : "failed", write(finalOutput), finalErrorCode, finalSuccess ? null : finalFailure, ctx.nodeExecutionId());
       if (inputTokens > 0 || outputTokens > 0 || costAmount.signum() > 0) {
         String usageModel = ctx.modelCode() == null ? stringValue(ctx.config().get("model")) : ctx.modelCode();
         if (usageModel == null || usageModel.isBlank()) usageModel = "unknown";
@@ -250,7 +268,28 @@ public class AgentExecutionService {
     output.put("waivedFailures", report.waivedFailures());
     output.put("gatePassed", report.gatePassed());
     output.put("summary", "Quality gate " + report.decision().name() + ", blocking failures " + report.blockingFailures());
-    return new SopActivities.NodeResult(task.key(), report.gatePassed() ? "succeeded" : "failed", output);
+    String status = report.gatePassed() ? "succeeded" : "failed";
+    return persistSyntheticNode(org, task, "quality_gate", status, output,
+        report.gatePassed() ? null : "QUALITY_GATE_FAILED",
+        report.gatePassed() ? null : "Quality gate " + report.decision().name() + ", blocking failures " + report.blockingFailures());
+  }
+
+  private SopActivities.NodeResult persistSyntheticNode(
+      UUID org,
+      SopActivities.NodeTask task,
+      String nodeType,
+      String status,
+      Map<String,Object> output,
+      String errorCode,
+      String errorMessage) {
+    Map<String,Object> safeOutput = output == null ? Map.of() : output;
+    db.inTenant(org, jdbc -> {
+      jdbc.update("INSERT INTO forgecore.fc_node_execution(id, organization_id, run_id, node_key, node_type, iteration_no, status, input_snapshot, output_snapshot, error_code, error_message, started_at, completed_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?::jsonb, ?::jsonb, ?, ?, now(), now(), now()) ON CONFLICT (run_id, node_key, iteration_no) DO UPDATE SET node_type = EXCLUDED.node_type, status = EXCLUDED.status, input_snapshot = EXCLUDED.input_snapshot, output_snapshot = EXCLUDED.output_snapshot, error_code = EXCLUDED.error_code, error_message = EXCLUDED.error_message, completed_at = now(), updated_at = now()",
+          UUID.randomUUID(), org, task.runId(), task.key(), nodeType == null || nodeType.isBlank() ? "node" : nodeType, status,
+          write(task.config() == null ? Map.of() : task.config()), write(safeOutput), errorCode, errorMessage == null ? null : truncate(errorMessage));
+      return null;
+    });
+    return new SopActivities.NodeResult(task.key(), status, safeOutput);
   }
 
   private void persistCommandExecution(

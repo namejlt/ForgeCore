@@ -29,6 +29,16 @@ public final class WorkflowGraphValidator {
       if (node.type() == NodeType.AGENT && node.agentVersionId() == null) issues.add(error("AGENT_VERSION_REQUIRED", "Agent node " + node.key() + " must bind an agent version"));
       if (node.timeoutSeconds() != null && node.timeoutSeconds() <= 0) issues.add(error("INVALID_TIMEOUT", "Timeout must be positive at " + node.key()));
       if (node.maxTokens() != null && node.maxTokens() <= 0) issues.add(error("INVALID_BUDGET", "Token budget must be positive at " + node.key()));
+      Object maxAttemptsValue = node.config().get("maxAttempts");
+      if (maxAttemptsValue != null) {
+        Integer attempts = intValue(maxAttemptsValue);
+        if (attempts == null || attempts < 1 || attempts > 9) issues.add(error("INVALID_MAX_ATTEMPTS", "Max attempts must be between 1 and 9 at " + node.key()));
+      }
+      String joinRule = node.config().get("joinRule") == null ? "all_success" : String.valueOf(node.config().get("joinRule"));
+      if (!Set.of("all_success", "none_failed_min_one_success").contains(joinRule)) issues.add(error("INVALID_JOIN_RULE", "Unsupported join rule at " + node.key() + ": " + joinRule));
+      List<WorkflowEdge> incomingEdges = graph.edges().stream().filter(edge -> Objects.equals(edge.toKey(), node.key())).toList();
+      boolean conditionalJoin = incomingEdges.size() > 1 && incomingEdges.stream().anyMatch(edge -> edge.condition() != null && !edge.condition().isBlank());
+      if (conditionalJoin && "all_success".equals(joinRule)) issues.add(warning("CONDITIONAL_JOIN_ALL_SUCCESS", "Node " + node.key() + " joins conditional branches with all_success; unselected branches will skip it. Choose none_failed_min_one_success when any successful upstream should continue."));
     }
     if (hasCycle(nodes.keySet(), outgoing)) issues.add(error("CYCLE_DETECTED", "Workflow graph contains a cycle"));
     String startKey = nodes.values().stream().filter(n -> n.type() == NodeType.START).map(WorkflowNode::key).findFirst().orElse(null);
@@ -53,5 +63,10 @@ public final class WorkflowGraphValidator {
     while (!queue.isEmpty()) { String n = queue.remove(); if (seen.add(n)) queue.addAll(graph.getOrDefault(n, Set.of())); }
     return seen;
   }
+  private static Integer intValue(Object value) {
+    if (value instanceof Number number) return number.intValue();
+    try { return Integer.parseInt(String.valueOf(value)); } catch (Exception ex) { return null; }
+  }
   private static ValidationIssue error(String code, String message) { return new ValidationIssue(code, message, ValidationIssue.Severity.ERROR); }
+  private static ValidationIssue warning(String code, String message) { return new ValidationIssue(code, message, ValidationIssue.Severity.WARNING); }
 }

@@ -46,6 +46,7 @@ public class LocalWorkflowStarter implements WorkflowStarter {
   @Override
   public void signalApproval(UUID organizationId, UUID runId, UUID approvalId, String decision, String feedbackTargetNodeKey, String feedback) {
     Control control = runs.get(runId);
+    if (control == null) { startResume(organizationId, runId); control = runs.get(runId); }
     if (control != null) {
       synchronized (control) {
         control.decision = new Signal(approvalId, decision, feedbackTargetNodeKey, feedback);
@@ -66,11 +67,18 @@ public class LocalWorkflowStarter implements WorkflowStarter {
   @Override
   public void resume(UUID organizationId, UUID runId) {
     Control control = runs.get(runId);
+    if (control == null) { startResume(organizationId, runId); control = runs.get(runId); }
     if (control != null) synchronized (control) {
       control.paused = false;
       control.blocked = false;
       control.notifyAll();
     }
+  }
+
+  private void startResume(UUID organizationId, UUID runId) {
+    Control control = new Control();
+    if (runs.putIfAbsent(runId, control) != null) return;
+    executor.submit(() -> execute(control, organizationId, runId));
   }
 
   @Override
@@ -84,17 +92,27 @@ public class LocalWorkflowStarter implements WorkflowStarter {
 
   private void execute(Control control, UUID org, UUID runId) {
     try {
+      SopActivitiesImpl.ResumeState resumeState = activities.loadResumeState(org, runId);
+      if (Set.of("completed", "cancelled", "failed", "terminated").contains(resumeState.runStatus())) return;
       SopActivities.WorkflowSnapshot snapshot = activities.loadRunSnapshot(org, runId);
       List<SopActivities.NodeTask> nodes = snapshot.nodes();
       List<SopActivities.Edge> edges = snapshot.edges() == null ? List.of() : snapshot.edges();
       boolean hasEdges = !edges.isEmpty();
-      Map<String,Map<String,Object>> outputs = new HashMap<>();
+      Map<String,Map<String,Object>> outputs = new HashMap<>(resumeState.outputs());
       Set<String> processed = new HashSet<>();
+      resumeState.statuses().forEach((key, status) -> { if ("succeeded".equals(status) || "skipped".equals(status)) processed.add(key); });
+      Set<String> reworkedKeys = new HashSet<>();
       Map<String,Integer> gateRuns = new HashMap<>();
       outer:
       for (int i = 0; i < nodes.size(); i++) {
         SopActivities.NodeTask node = nodes.get(i);
+        String existingStatus = resumeState.statuses().get(node.key());
+        if (!reworkedKeys.contains(node.key()) && ("succeeded".equals(existingStatus) || "skipped".equals(existingStatus))) {
+          processed.add(node.key());
+          continue;
+        }
         if (hasEdges && !"start".equalsIgnoreCase(node.type()) && !isReady(node, edges, outputs, processed)) {
+          activities.recordNodeSkipped(org, node);
           processed.add(node.key());
           continue;
         }
@@ -136,6 +154,7 @@ public class LocalWorkflowStarter implements WorkflowStarter {
               }
               activities.recordNodeFeedback(org, runId, resolved.feedbackTargetNodeKey, resolved.feedback);
               clearOutputs(nodes, target, outputs, processed);
+              for (int reworkIndex = target; reworkIndex < nodes.size(); reworkIndex++) reworkedKeys.add(nodes.get(reworkIndex).key());
               i = target - 1;
               activities.updateRunStatus(org, runId, "running", resolved.feedbackTargetNodeKey);
               continue outer;
@@ -146,6 +165,7 @@ public class LocalWorkflowStarter implements WorkflowStarter {
               synchronized (control) { control.decision = null; }
               outputs.remove(node.key());
               processed.remove(node.key());
+              reworkedKeys.add(node.key());
               i = i - 1;
               continue outer;
             }
@@ -236,13 +256,16 @@ public class LocalWorkflowStarter implements WorkflowStarter {
     List<SopActivities.Edge> incoming = new ArrayList<>();
     for (SopActivities.Edge edge : edges) if (Objects.equals(edge.toKey(), node.key())) incoming.add(edge);
     if (incoming.isEmpty()) return true;
-    boolean selected = false;
+    boolean anySelected = false;
+    boolean allSelected = true;
     for (SopActivities.Edge edge : incoming) {
       if (!processed.contains(edge.fromKey())) return false;
-      if (!outputs.containsKey(edge.fromKey())) continue;
-      if (matches(edge.condition(), outputs.get(edge.fromKey()))) selected = true;
+      boolean selected = outputs.containsKey(edge.fromKey()) && matches(edge.condition(), outputs.get(edge.fromKey()));
+      if (selected) anySelected = true;
+      else allSelected = false;
     }
-    return selected;
+    String joinRule = node.config() == null ? "all_success" : String.valueOf(node.config().getOrDefault("joinRule", "all_success"));
+    return "none_failed_min_one_success".equalsIgnoreCase(joinRule) ? anySelected : allSelected;
   }
 
   private static boolean matches(String condition, Map<String,Object> output) {
