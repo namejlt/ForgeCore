@@ -37,6 +37,7 @@ public class ProjectAccessService {
   public boolean canAgent(Authentication auth, UUID id) { return canForColumn(auth, "SELECT project_id FROM forgecore.fc_agent_definition WHERE id = ?", id, true); }
   public boolean canConversation(Authentication auth, UUID id) { return canForColumn(auth, "SELECT project_id FROM forgecore.fc_conversation_session WHERE id = ?", id, false); }
   public boolean canWorkflow(Authentication auth, UUID id) { return canForColumn(auth, "SELECT project_id FROM forgecore.fc_workflow_definition WHERE id = ?", id, true); }
+  public boolean canRunSchedule(Authentication auth, UUID id) { return canForColumn(auth, "SELECT project_id FROM forgecore.fc_run_schedule WHERE id = ?", id, false); }
   public boolean canWorkflowVersion(Authentication auth, UUID id) { return canForColumn(auth, "SELECT w.project_id FROM forgecore.fc_workflow_version v JOIN forgecore.fc_workflow_definition w ON w.id = v.workflow_id AND w.organization_id = v.organization_id WHERE v.id = ?", id, true); }
   private boolean canForColumn(Authentication auth, String sql, UUID id, boolean allowOrgScope) {
     Jwt jwt = jwt(auth);

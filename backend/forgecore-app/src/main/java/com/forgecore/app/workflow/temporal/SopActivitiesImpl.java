@@ -80,5 +80,14 @@ public class SopActivitiesImpl implements SopActivities {
   private String write(Object value) { try { return json.writeValueAsString(value == null ? Map.of() : value); } catch (Exception ex) { throw new IllegalArgumentException(ex); } }
   private Map<String,Object> readMap(Object value) { if (value == null) return new LinkedHashMap<>(); try { return new LinkedHashMap<>(json.readValue(String.valueOf(value), MAP)); } catch (Exception ex) { return new LinkedHashMap<>(); } }
   public record ResumeState(String runStatus, Map<String,Map<String,Object>> outputs, Map<String,String> statuses) {}
+  @Override public void resetNodeExecutions(UUID organizationId, UUID runId, List<String> nodeKeys) {
+    if (nodeKeys == null || nodeKeys.isEmpty()) return;
+    db.inTenant(organizationId, jdbc -> {
+      for (String nodeKey : nodeKeys) {
+        jdbc.update("UPDATE forgecore.fc_node_execution SET status = 'pending', output_snapshot = '{}'::jsonb, error_code = NULL, error_message = NULL, completed_at = NULL, updated_at = now() WHERE organization_id = ? AND run_id = ? AND node_key = ? AND status <> 'cancelled'", organizationId, runId, nodeKey);
+      }
+      return null;
+    });
+  }
   @Override public void updateRunStatus(UUID organizationId, UUID runId, String status, String currentNodeKey) { db.inTenant(organizationId, jdbc -> { jdbc.update("UPDATE forgecore.fc_workflow_run SET status = ?, current_node_key = COALESCE(?, current_node_key), started_at = COALESCE(started_at, now()), completed_at = CASE WHEN ? IN ('completed','failed','cancelled','terminated') THEN COALESCE(completed_at, now()) ELSE completed_at END, updated_at = now() WHERE organization_id = ? AND id = ?", status, currentNodeKey, status, organizationId, runId); return null; }); }
 }

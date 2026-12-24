@@ -27,4 +27,9 @@ class WorkflowGraphValidatorTest {
     assertThat(report.valid()).isFalse();
     assertThat(report.errors()).extracting(ValidationIssue::code).contains("INVALID_MAX_ATTEMPTS", "INVALID_JOIN_RULE");
   }
-}
+  @Test void rejectsNodeTypesThatTheRuntimeDoesNotImplement() {
+    var graph = new WorkflowGraph(List.of(new WorkflowNode("start", NodeType.START, null, null, null), new WorkflowNode("parallel", NodeType.PARALLEL, null, null, null), new WorkflowNode("end", NodeType.END, null, null, null)), List.of(new WorkflowEdge("start", "parallel", null), new WorkflowEdge("parallel", "end", null)));
+    var report = WorkflowGraphValidator.validate(graph);
+    assertThat(report.valid()).isFalse();
+    assertThat(report.errors()).extracting(ValidationIssue::code).contains("UNSUPPORTED_NODE_TYPE");
+  }}

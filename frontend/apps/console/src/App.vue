@@ -38,7 +38,9 @@ const nav = [
   { path: '/requirements', label: '需求与任务', icon: 'requirement', group: '工作台' },
   { path: '/artifacts', label: '产物中心', icon: 'artifact', group: '工作台' },
   { path: '/workflows', label: '流程编排', icon: 'workflow', group: '流程与运行' },
+  { path: '/templates', label: '流程模板库', icon: 'layers', group: '流程与运行' },
   { path: '/runs', label: '运行记录', icon: 'run', group: '流程与运行' },
+  { path: '/schedules', label: '定时计划', icon: 'clock', group: '流程与运行' },
   { path: '/approvals', label: '待我确认', icon: 'approval', group: '流程与运行' },
   { path: '/agents', label: 'Agent 与 CLI', icon: 'agent', group: 'Agent 能力' },
   { path: '/quality', label: '质量门禁', icon: 'quality', group: '治理与交付' },
@@ -46,6 +48,7 @@ const nav = [
   { path: '/delivery', label: '交付发布', icon: 'delivery', group: '治理与交付' },
   { path: '/knowledge', label: '知识库', icon: 'knowledge', group: '治理与交付' },
   { path: '/audit', label: '审计与统计', icon: 'audit', group: '治理与交付' },
+  { path: '/help', label: '使用说明', icon: 'help', group: '帮助' },
 ]
 const groups = computed(() => {
   const map = new Map<string, typeof nav>()

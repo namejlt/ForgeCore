@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import MarkdownContent from '../components/MarkdownContent.vue'
 import { apiBlob, apiFetch } from '../services/api'
+import { actionLabel as translateAction, artifactTypeLabel, decisionLabel, resourceTypeLabel, statusLabel as translateStatus } from '../utils/labels'
 
 interface ProjectRow { id: string; name: string; projectKey: string }
 interface WorkflowRow { id: string; name: string; workflowCode: string; projectId?: string }
@@ -74,27 +75,17 @@ const activeStatus = computed(() => Boolean(selectedRun.value && ['queued','runn
 const unfinishedNodes = computed(() => nodes.value.filter((node) => ['pending','ready','running','waiting_approval','failed','blocked'].includes(node.status)))
 const projectionMismatch = computed(() => selectedRun.value?.status === 'completed' && unfinishedNodes.value.length > 0)
 const createVersions = computed(() => versions.value.filter((item) => item.status === 'published'))
+const retryNodeKey = computed(() => selectedRun.value?.currentNodeKey || nodes.value.find((item) => ['failed','blocked'].includes(item.status))?.nodeKey || '')
 const createRequirements = computed(() => requirements.value)
 const createWorkflows = computed(() => workflows.value.filter((item) => !item.projectId || item.projectId === createForm.projectId))
 
-const statusLabels: Record<string, string> = {
-  created: '已创建', queued: '排队中', running: '运行中', waiting_approval: '待确认', paused: '已暂停',
-  blocked: '已阻塞', failed: '失败', completed: '已完成', cancelled: '已取消', terminated: '已终止',
-  succeeded: '已完成', skipped: '已跳过', pending: '待执行', ready: '就绪',
-}
 const nodeTypeLabels: Record<string, string> = {
   start: '开始', end: '结束', agent: 'Agent', human_gate: '人工确认', quality_gate: '质量门禁', test: '测试',
   build: '构建', script: '脚本', git: 'Git', command: '命令',
 }
-const actionLabels: Record<string, string> = {
-  'run.created': '运行已创建', 'run.started': '运行已开始', 'run.pause': '已暂停', 'run.resume': '已恢复',
-  'run.cancel': '已取消', 'run.blocked': '运行被阻塞', 'run.completed': '运行完成', 'run.failed': '运行失败',
-  'agent.execution.succeeded': 'Agent 执行完成', 'agent.execution.failed': 'Agent 执行失败',
-  'node.command.succeeded': '命令执行完成', 'node.command.failed': '命令执行失败',
-}
-function statusLabel(status?: string) { return statusLabels[status ?? ''] ?? status ?? '未知' }
+function statusLabel(status?: string, context: 'run' | 'node' = 'run') { return translateStatus(status, context) }
 function nodeTypeLabel(type: string) { return nodeTypeLabels[type.toLowerCase()] ?? type }
-function actionLabel(action: string) { return actionLabels[action] ?? action }
+function actionLabel(action: string) { return translateAction(action) }
 
 onMounted(async () => {
   try {
@@ -228,6 +219,28 @@ async function act(action: string) {
   }
 }
 
+async function retryRun(fromNodeKey?: string) {
+  if (!selectedRunId.value) return
+  const nodeKey = fromNodeKey || retryNodeKey.value
+  if (!nodeKey) {
+    error.value = '没有可重跑的失败或阻塞节点'
+    return
+  }
+  busy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    await apiFetch('/api/v1/runs/' + selectedRunId.value + '/retry', { method: 'POST', body: JSON.stringify({ fromNodeKey: nodeKey, cascade: true }) })
+    await refreshDetail()
+    await loadRuns()
+    notice.value = '已从节点 ' + nodeKey + ' 重新开始，后续节点将按流程快照重新执行'
+    schedulePoll()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '重跑失败'
+  } finally {
+    busy.value = false
+  }
+}
 async function openCreate() {
   error.value = ''
   filterProject.value = filterProject.value || projects.value[0]?.id || ''
@@ -350,18 +363,23 @@ function gitInfo(node: RunNodeRow) {
 function eventDetail(event: RunEventRow) {
   const meta = parseJson(event.metadata)
   if (!meta) return ''
-  const raw = meta.summary || meta.message || meta.decision || meta.status || ''
-  if (typeof raw !== 'string') return String(raw).slice(0, 220)
-  const trimmed = raw.trim()
-  if (trimmed.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(trimmed)
-      const heading = typeof parsed.prdMarkdown === 'string' ? parsed.prdMarkdown.split('\n').find((line: string) => line.trim()) : ''
-      if (heading) return '已生成需求文档：' + heading.replace(/^#+\s*/, '').slice(0, 100)
-      if (typeof parsed.summary === 'string') return parsed.summary.slice(0, 220)
-    } catch { /* plain text */ }
+  const raw = meta.summary || meta.message || ''
+  if (typeof raw === 'string' && raw.trim()) {
+    const trimmed = raw.trim()
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed)
+        const heading = typeof parsed.prdMarkdown === 'string' ? parsed.prdMarkdown.split('\n').find((line: string) => line.trim()) : ''
+        if (heading) return '已生成需求文档：' + heading.replace(/^#+\s*/, '').slice(0, 100)
+        if (typeof parsed.summary === 'string') return parsed.summary.slice(0, 220)
+      } catch { /* plain text */ }
+    }
+    return trimmed.replace(/\s+/g, ' ').slice(0, 220)
   }
-  return trimmed.replace(/\s+/g, ' ').slice(0, 220)
+  if (typeof meta.decision === 'string' && meta.decision) return decisionLabel(meta.decision)
+  if (typeof meta.status === 'string' && meta.status) return translateStatus(meta.status)
+  if (typeof meta.artifactType === 'string' && meta.artifactType) return '产物类型：' + artifactTypeLabel(meta.artifactType)
+  return ''
 }
 function eventMeta(event: RunEventRow) { return parseJson(event.metadata) }
 function copyRunId() {
@@ -421,6 +439,7 @@ function copyRunId() {
           <div class="run-actions">
             <button v-if="selectedRun.status === 'running'" class="fc-btn" :disabled="busy" @click="act('pause')"><AppIcon name="stop" :size="14" />暂停</button>
             <button v-if="['paused','blocked'].includes(selectedRun.status)" class="fc-btn primary" :disabled="busy" @click="act('resume')"><AppIcon name="play" :size="14" />继续</button>
+            <button v-if="['blocked','failed'].includes(selectedRun.status)" class="fc-btn primary" :disabled="busy || !retryNodeKey" title="重置该节点及其后代并重新执行" @click="retryRun()"><AppIcon name="refresh" :size="14" />从此节点重跑</button>
             <button v-if="activeStatus" class="fc-btn danger" :disabled="busy" @click="act('cancel')"><AppIcon name="x" :size="14" />取消</button>
             <button class="fc-btn" :disabled="busy" @click="act('reconcile')"><AppIcon name="refresh" :size="14" />对账</button>
           </div>
@@ -455,7 +474,7 @@ function copyRunId() {
               <div class="run-node-head">
                 <span class="run-node-type"><AppIcon :name="node.nodeType === 'agent' ? 'bot' : node.nodeType === 'human_gate' ? 'hand' : node.nodeType === 'test' ? 'test' : node.nodeType === 'git' ? 'git' : node.nodeType === 'quality_gate' ? 'shield' : 'terminal'" :size="15" /></span>
                 <div><b>{{ node.nodeKey }}</b><small>{{ nodeTypeLabel(node.nodeType) }} · 迭代 {{ (node.iterationNo ?? 0) + 1 }}</small></div>
-                <span class="fc-status" :class="node.status">{{ statusLabel(node.status) }}</span>
+                <span class="fc-status" :class="node.status">{{ statusLabel(node.status, 'node') }}</span>
               </div>
               <div class="run-node-body">
                 <MarkdownContent class="run-node-summary" compact :source="summaryOf(node)" />
@@ -474,7 +493,7 @@ function copyRunId() {
           <div v-if="runArtifacts.length" class="run-artifact-grid">
             <article v-for="artifact in runArtifacts" :key="artifact.id" class="run-artifact-card">
               <span class="run-artifact-icon"><AppIcon name="artifact" :size="15" /></span>
-              <div><b>{{ artifact.name }}</b><small>{{ artifact.artifactType }} · v{{ artifact.versionNo ?? 1 }} · {{ artifact.sourceNodeKey || artifact.artifactKey }}</small></div>
+              <div><b>{{ artifact.name }}</b><small>{{ artifactTypeLabel(artifact.artifactType) }} · v{{ artifact.versionNo ?? 1 }} · {{ artifact.sourceNodeKey || artifact.artifactKey }}</small></div>
               <button class="fc-btn small" @click="openArtifact(artifact)">查看</button>
             </article>
           </div>
@@ -483,7 +502,7 @@ function copyRunId() {
           <div class="run-section-head events-head"><div><b>运行事件</b><small>审批、状态变更、Agent 执行和命令记录</small></div></div>
           <div class="run-events">
             <div v-for="event in events" :key="event.id" class="run-event">
-              <span class="run-event-dot" /><div class="run-event-copy"><b>{{ actionLabel(event.action) }}</b><small>{{ formatTime(event.occurredAt) }} · {{ event.resourceType || 'system' }}</small><p v-if="eventDetail(event)">{{ eventDetail(event) }}</p></div>
+              <span class="run-event-dot" /><div class="run-event-copy"><b>{{ actionLabel(event.action) }}</b><small>{{ formatTime(event.occurredAt) }} · {{ resourceTypeLabel(event.resourceType) }}</small><p v-if="eventDetail(event)">{{ eventDetail(event) }}</p></div>
             </div>
             <div v-if="!events.length" class="fc-empty">暂无事件</div>
           </div>

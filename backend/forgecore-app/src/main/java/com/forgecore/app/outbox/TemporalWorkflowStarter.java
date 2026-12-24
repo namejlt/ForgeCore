@@ -18,6 +18,7 @@ public class TemporalWorkflowStarter implements WorkflowStarter {
   @Override public void signalApproval(UUID organizationId, UUID runId, UUID approvalId, String decision, String feedbackTargetNodeKey, String feedback) { stub(runId).approvalDecided(new SopRunWorkflow.ApprovalSignal(approvalId, decision, feedbackTargetNodeKey, feedback)); }
   @Override public void pause(UUID organizationId, UUID runId) { stub(runId).pause(); }
   @Override public void resume(UUID organizationId, UUID runId) { stub(runId).resume(); }
+  @Override public void retry(UUID organizationId, UUID runId, String fromNodeKey) { stub(runId).retryFromNode(fromNodeKey); }
   @Override public void cancel(UUID organizationId, UUID runId) { stub(runId).cancel(); }
   private SopRunWorkflow stub(UUID runId) { return client.newWorkflowStub(SopRunWorkflow.class, "forgecore-run-" + runId); }
   @PreDestroy public void shutdown() { stubs.shutdownNow(); }

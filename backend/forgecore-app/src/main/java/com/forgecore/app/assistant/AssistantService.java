@@ -74,6 +74,138 @@ public class AssistantService {
         new CapabilityView("deepseek-harness", "DeepSeek Harness", dsh.available(), dsh.version(), dsh.message(), dshAuth, "dsh"));
   }
 
+  public List<CliModelCatalogView> cliModels(UUID org) {
+    LinkedHashMap<String, ModelOptionView> codexModels = new LinkedHashMap<>();
+    CodexCatalogInfo codexCatalog = readCodexCatalogInfo();
+    for (ModelOptionView option : codexCatalog.models()) codexModels.putIfAbsent(option.modelCode(), option);
+    int catalogCount = codexModels.size();
+    for (ModelOptionView option : configuredModels(org, "codex", codexModels.isEmpty())) codexModels.putIfAbsent(option.modelCode(), option);
+    String codexDefault = firstNonBlank(codexCatalog.defaultModel(), codexModels.keySet().stream().findFirst().orElse(null));
+    if (!blank(codexDefault)) codexModels.putIfAbsent(codexDefault, new ModelOptionView(codexDefault, codexDefault, "Codex CLI 默认模型"));
+    String codexSource = catalogCount > 0 && codexModels.size() > catalogCount
+        ? "Codex CLI 模型目录 + 模型配置"
+        : catalogCount > 0 ? "Codex CLI 模型目录" : "已配置模型";
+
+    List<ModelOptionView> dshModels = configuredModels(org, "deepseek-harness", true);
+    String dshDefault = firstNonBlank(System.getenv("FORGECORE_DEEPSEEK_MODEL"), dshModels.isEmpty() ? null : dshModels.getFirst().modelCode());
+    if (!blank(dshDefault) && dshModels.stream().noneMatch(option -> dshDefault.equals(option.modelCode()))) {
+      dshModels = new ArrayList<>(dshModels);
+      dshModels.add(0, new ModelOptionView(dshDefault, dshDefault, "DeepSeek Harness 默认模型"));
+    }
+    return List.of(
+        new CliModelCatalogView("codex", codexDefault, List.copyOf(codexModels.values()), codexSource),
+        new CliModelCatalogView("deepseek-harness", dshDefault, List.copyOf(dshModels), "已配置模型"));
+  }
+
+  private List<ModelOptionView> configuredModels(UUID org, String cliKind, boolean fallbackToAll) {
+    return db.inTenant(org, jdbc -> {
+      List<Map<String,Object>> rows = jdbc.queryForList("""
+          SELECT mc.model_code, mc.display_name, mp.provider_code, mp.config::text AS provider_config
+          FROM forgecore.fc_model_config mc
+          JOIN forgecore.fc_model_provider mp ON mp.organization_id = mc.organization_id AND mp.id = mc.provider_id
+          WHERE mc.organization_id = ? AND mc.status = 'active' AND mp.status = 'active'
+          ORDER BY mc.created_at, mc.id
+          """, org);
+      LinkedHashMap<String, ModelOptionView> result = new LinkedHashMap<>();
+      for (Map<String,Object> row : rows) {
+        if (!matchesCli(row, cliKind)) continue;
+        addConfiguredModel(result, row);
+      }
+      if (result.isEmpty() && fallbackToAll) {
+        for (Map<String,Object> row : rows) addConfiguredModel(result, row);
+      }
+      return List.copyOf(result.values());
+    });
+  }
+
+  private static void addConfiguredModel(Map<String,ModelOptionView> result, Map<String,Object> row) {
+    String code = stringValue(row.get("model_code"));
+    if (blank(code)) return;
+    String display = firstNonBlank(stringValue(row.get("display_name")), code);
+    String provider = stringValue(row.get("provider_code"));
+    result.putIfAbsent(code, new ModelOptionView(code, display, blank(provider) ? "模型配置" : "模型配置 · " + provider));
+  }
+
+  private static boolean matchesCli(Map<String,Object> row, String cliKind) {
+    String fingerprint = (String.valueOf(row.getOrDefault("provider_code", "")) + " " + String.valueOf(row.getOrDefault("provider_config", ""))).toLowerCase(Locale.ROOT);
+    if ("deepseek-harness".equals(cliKind)) return fingerprint.contains("dsh") || fingerprint.contains("deepseek");
+    return fingerprint.contains("codex") || fingerprint.contains("openai");
+  }
+
+  private CodexCatalogInfo readCodexCatalogInfo() {
+    Path config = codexConfigPath();
+    String defaultModel = configValue(config, "model");
+    String catalogReference = firstNonBlank(System.getenv("FORGECORE_CODEX_MODEL_CATALOG"), configValue(config, "model_catalog_json"));
+    List<ModelOptionView> models = readCodexModelCatalog(catalogReference);
+    return new CodexCatalogInfo(defaultModel, models, models.isEmpty() ? null : "Codex CLI 模型目录");
+  }
+
+  private static Path codexConfigPath() {
+    String home = firstNonBlank(System.getenv("CODEX_HOME"), System.getenv("FORGECORE_CODEX_HOME"), Path.of(System.getProperty("user.home"), ".codex").toString());
+    return Path.of(home == null ? "." : home).resolve("config.toml");
+  }
+
+  private static String configValue(Path path, String key) {
+    if (path == null || !Files.isRegularFile(path)) return null;
+    try {
+      for (String line : Files.readAllLines(path)) {
+        String trimmed = line.trim();
+        if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+        int equals = trimmed.indexOf('=');
+        if (equals <= 0 || !key.equals(trimmed.substring(0, equals).trim())) continue;
+        String raw = trimmed.substring(equals + 1).trim();
+        if (raw.startsWith("'")) {
+          int end = raw.indexOf((char) 39, 1);
+          return end > 0 ? raw.substring(1, end) : raw.substring(1);
+        }
+        if (raw.startsWith(String.valueOf((char) 34))) {
+          int end = raw.indexOf((char) 34, 1);
+          return end > 0 ? raw.substring(1, end) : raw.substring(1);
+        }
+        int comment = raw.indexOf(" #");
+        if (comment >= 0) raw = raw.substring(0, comment).trim();
+        return raw;
+      }
+    } catch (Exception ignored) {}
+    return null;
+  }
+
+  private List<ModelOptionView> readCodexModelCatalog(String reference) {
+    if (blank(reference)) return List.of();
+    try {
+      String raw;
+      if (reference.trim().startsWith("{")) {
+        raw = reference;
+      } else {
+        Path path = Path.of(reference.trim());
+        if (!Files.isRegularFile(path)) return List.of();
+        raw = Files.readString(path);
+      }
+      JsonNode root = json.readTree(raw);
+      JsonNode list = root == null ? null : root.isArray() ? root : root.has("models") ? root.get("models") : root.get("data");
+      if (list == null || !list.isArray()) return List.of();
+      LinkedHashMap<String, ModelOptionView> result = new LinkedHashMap<>();
+      for (JsonNode node : list) {
+        if (node == null || !node.isObject()) continue;
+        String visibility = jsonText(node, "visibility");
+        if (!blank(visibility) && !"list".equalsIgnoreCase(visibility)) continue;
+        String code = firstNonBlank(jsonText(node, "slug"), jsonText(node, "id"), jsonText(node, "model_code"), jsonText(node, "modelCode"));
+        if (blank(code)) continue;
+        String display = firstNonBlank(jsonText(node, "display_name"), jsonText(node, "displayName"), jsonText(node, "name"), code);
+        String description = firstNonBlank(jsonText(node, "description"), "Codex CLI 可用模型");
+        result.putIfAbsent(code, new ModelOptionView(code, display, description));
+      }
+      return List.copyOf(result.values());
+    } catch (Exception ignored) {
+      return List.of();
+    }
+  }
+
+  private static String jsonText(JsonNode node, String field) {
+    JsonNode child = node.get(field);
+    return child == null || child.isNull() ? null : child.asText();
+  }
+
   public List<Map<String,Object>> listConversations(UUID org, UUID userId, boolean admin, UUID projectId) {
     return db.inTenant(org, jdbc -> {
       StringBuilder sql = new StringBuilder(
@@ -414,6 +546,9 @@ public class AssistantService {
   }
 
   public record CapabilityView(String id, String name, boolean available, String version, String message, boolean credentialAvailable, String engine) {}
+  public record CliModelCatalogView(String cliKind, String defaultModel, List<ModelOptionView> models, String source) {}
+  public record ModelOptionView(String modelCode, String displayName, String description) {}
+  private record CodexCatalogInfo(String defaultModel, List<ModelOptionView> models, String source) {}
   public record CreateConversation(UUID projectId, String title, String executorKind, String modelCode) {}
   public record UpdateConversation(String title, String executorKind, String modelCode) {}
   public record SendMessage(String content) {}

@@ -59,6 +59,11 @@ const paths: Record<string, string> = {
   hand: '<path d="M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.4l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15"/>',
   layers: '<path d="m12 3 9 5-9 5-9-5Z"/><path d="m3 13 9 5 9-5"/><path d="m3 17 9 5 9-5"/>',
   arrowUp: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.7 9.2a2.5 2.5 0 1 1 4 2c-.9.7-1.7 1.2-1.7 2.6"/><path d="M12 17.2h.01"/>',
+  arrowDown: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>',
+  warning: '<path d="M12 3 2.5 20h19Z"/><path d="M12 9v5M12 17h0"/>',
 }
 
 const markup = computed(() => paths[props.name] ?? paths.home)

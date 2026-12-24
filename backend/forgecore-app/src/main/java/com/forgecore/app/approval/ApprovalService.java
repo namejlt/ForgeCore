@@ -23,8 +23,20 @@ public class ApprovalService {
       jdbc.update("INSERT INTO forgecore.fc_node_execution(id, organization_id, run_id, node_key, node_type, iteration_no, status, started_at) VALUES (?, ?, ?, ?, 'human_gate', 0, 'pending', now()) ON CONFLICT (run_id, node_key, iteration_no) DO NOTHING", UUID.randomUUID(), org, runId, nodeKey);
       UUID executionId = jdbc.query("SELECT id FROM forgecore.fc_node_execution WHERE organization_id = ? AND run_id = ? AND node_key = ? AND iteration_no = 0", (rs, row) -> rs.getObject(1, UUID.class), org, runId, nodeKey).stream().findFirst().orElse(null);
       String type = Set.of("business","prd","prototype","ui","architecture","quality","release","exception").contains(approvalType) ? approvalType : "business";
-      UUID id = UUID.nameUUIDFromBytes(("approval:" + org + ":" + runId + ":" + nodeKey + ":" + approvalCode + ":" + iterationNo).getBytes(StandardCharsets.UTF_8));
-      jdbc.update("INSERT INTO forgecore.fc_approval(id, organization_id, project_id, run_id, node_execution_id, approval_code, approval_type, status, requested_by, due_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, now() + interval '24 hours') ON CONFLICT (id) DO NOTHING", id, org, run.get("project_id"), runId, executionId, approvalCode, type, run.get("started_by"));
+      UUID id = null;
+      boolean inserted = false;
+      int actualIteration = Math.max(0, iterationNo);
+      while (true) {
+        UUID candidate = approvalId(org, runId, nodeKey, approvalCode, actualIteration++);
+        List<String> existing = jdbc.query("SELECT status FROM forgecore.fc_approval WHERE organization_id = ? AND id = ?", (rs, row) -> rs.getString(1), org, candidate);
+        id = candidate;
+        if (existing.isEmpty()) {
+          jdbc.update("INSERT INTO forgecore.fc_approval(id, organization_id, project_id, run_id, node_execution_id, approval_code, approval_type, status, requested_by, due_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, now() + interval '24 hours')", id, org, run.get("project_id"), runId, executionId, approvalCode, type, run.get("started_by"));
+          inserted = true;
+          break;
+        }
+        if (Set.of("pending","escalated","information_required").contains(existing.getFirst())) break;
+      }
       if (executionId != null) jdbc.update("UPDATE forgecore.fc_node_execution SET status = 'waiting_approval', updated_at = now() WHERE id = ?", executionId);
       return id;
     });
@@ -235,6 +247,9 @@ public class ApprovalService {
     Map<String,Object> view = ApiMaps.camel(raw);
     view.put("decisionPayload", readMap(raw.get("decision_payload")));
     return view;
+  }
+  private static UUID approvalId(UUID org, UUID runId, String nodeKey, String approvalCode, int iterationNo) {
+    return UUID.nameUUIDFromBytes(("approval:" + org + ":" + runId + ":" + nodeKey + ":" + approvalCode + ":" + iterationNo).getBytes(StandardCharsets.UTF_8));
   }
   private Map<String,Object> readMap(Object value) { if (value == null || String.valueOf(value).isBlank()) return new LinkedHashMap<>(); try { return new LinkedHashMap<>(json.readValue(String.valueOf(value), MAP)); } catch (Exception ex) { throw new IllegalStateException("Invalid approval payload", ex); } }
   private List<Object> readList(Object value) { if (value == null || String.valueOf(value).isBlank()) return List.of(); try { return new ArrayList<>(json.readValue(String.valueOf(value), LIST)); } catch (Exception ex) { return List.of(); } }

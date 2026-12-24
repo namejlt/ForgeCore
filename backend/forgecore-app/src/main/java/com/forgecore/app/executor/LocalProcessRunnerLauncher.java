@@ -33,6 +33,7 @@ import org.springframework.stereotype.Component;
 public class LocalProcessRunnerLauncher implements RunnerLauncher {
   private final ObjectMapper json;
   private final SecretResolver secrets;
+  private final SandboxSupport sandbox;
   private final String codexBinary;
   private final String deepSeekBinary;
   private final String codexBaseUrl;
@@ -42,6 +43,7 @@ public class LocalProcessRunnerLauncher implements RunnerLauncher {
   public LocalProcessRunnerLauncher(
       ObjectMapper json,
       SecretResolver secrets,
+      SandboxSupport sandbox,
       @Value("${forgecore.executor.codex-binary:codex}") String codexBinary,
       @Value("${forgecore.executor.deepseek-binary:dsh}") String deepSeekBinary,
       @Value("${forgecore.executor.codex-base-url:}") String codexBaseUrl,
@@ -49,6 +51,7 @@ public class LocalProcessRunnerLauncher implements RunnerLauncher {
       @Value("${forgecore.executor.deepseek-base-url:}") String deepSeekBaseUrl) {
     this.json = json;
     this.secrets = secrets;
+    this.sandbox = sandbox;
     this.codexBinary = codexBinary;
     this.deepSeekBinary = deepSeekBinary;
     this.codexBaseUrl = codexBaseUrl;
@@ -71,6 +74,8 @@ public class LocalProcessRunnerLauncher implements RunnerLauncher {
       String apiKey = blank(task.credentialSecretRef()) ? null : secrets.resolve(task.credentialSecretRef());
       Map<String, String> environment = new LinkedHashMap<>();
       environment.put("GIT_TERMINAL_PROMPT", "0");
+      environment.put("HOME", home.toString());
+      environment.put("USERPROFILE", home.toString());
       if (task.metadata() != null && !blank(task.metadata().get("networkAccess"))) {
         environment.put("FORGECORE_CLI_NETWORK_ACCESS", task.metadata().get("networkAccess"));
       }
@@ -95,6 +100,10 @@ public class LocalProcessRunnerLauncher implements RunnerLauncher {
       CliInvocation invocation = new CliInvocation(task.attemptId(), task.prompt(), task.systemPrompt(), workspace, home, binary,
           task.model(), task.effort(), task.codexSandboxMode(), task.resumeSessionId(), apiKey, environment, task.mcpServers());
       PreparedCommand command = provider.prepare(invocation);
+      if (sandbox.dockerEnabled()) {
+        boolean networkAccess = task.metadata() != null && "true".equalsIgnoreCase(String.valueOf(task.metadata().getOrDefault("networkAccess", "false")));
+        command = sandbox.wrapCli(command, workspace, home, "deepseek-harness".equals(providerKind) ? "dsh" : "codex", networkAccess);
+      }
       List<CliEvent> events = new ArrayList<>();
       ProcessResult process = new CliProcessRunner().run(command, null, timeout, provider, events::add);
       return CliResultCollector.collect(process, events, task.resumeSessionId(), providerKind);

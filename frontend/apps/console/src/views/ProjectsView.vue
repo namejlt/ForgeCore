@@ -2,7 +2,10 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
+import StructuredDataEditor from '../components/StructuredDataEditor.vue'
 import { apiFetch } from '../services/api'
+import { repositoryRoleLabel, statusLabel as translateStatus } from '../utils/labels'
+import type { StructuredFieldPreset } from '../utils/structured'
 
 interface ProjectRow {
   id: string
@@ -16,6 +19,7 @@ interface ProjectRow {
   databaseStack?: Record<string, unknown>
   buildConfig?: Record<string, unknown>
   developmentRules?: string
+  settings?: Record<string, unknown>
 }
 interface RepositoryRow {
   id: string
@@ -44,6 +48,44 @@ const repositories = ref<RepositoryRow[]>([])
 const error = ref('')
 const notice = ref('')
 const repoMode = ref<'local' | 'gitlab'>('local')
+const editTab = ref<'basic' | 'stack' | 'build'>('basic')
+
+const FRONTEND_STACK_PRESETS: readonly StructuredFieldPreset[] = [
+  { key: 'framework', label: '前端框架', placeholder: 'Vue 3 / React / Astro' },
+  { key: 'language', label: '开发语言', placeholder: 'TypeScript' },
+  { key: 'module', label: '模块规范', options: [{ label: 'ES Modules', value: 'ESM' }, { label: 'CommonJS', value: 'CJS' }] },
+  { key: 'runtime', label: '运行时环境', placeholder: 'Node.js 20+' },
+  { key: 'buildTool', label: '构建与开发工具', placeholder: 'Vite / Webpack' },
+  { key: 'styling', label: '样式方案', placeholder: 'CSS Modules / Tailwind' },
+  { key: 'testFramework', label: '测试框架', placeholder: 'Vitest / Playwright', wide: true },
+]
+
+const BACKEND_STACK_PRESETS: readonly StructuredFieldPreset[] = [
+  { key: 'framework', label: '后端框架', placeholder: 'Spring Boot / NestJS' },
+  { key: 'language', label: '开发语言', placeholder: 'Java / TypeScript' },
+  { key: 'module', label: '模块规范', options: [{ label: 'ES Modules', value: 'ESM' }, { label: 'CommonJS', value: 'CJS' }] },
+  { key: 'runtime', label: '运行时环境', placeholder: 'JVM 21 / Node.js 20+' },
+  { key: 'apiStyle', label: '接口风格', placeholder: 'REST / GraphQL / gRPC' },
+  { key: 'testFramework', label: '测试框架', placeholder: 'JUnit / Vitest', wide: true },
+]
+
+const DATABASE_STACK_PRESETS: readonly StructuredFieldPreset[] = [
+  { key: 'engine', label: '数据库类型', placeholder: 'PostgreSQL / MySQL' },
+  { key: 'version', label: '版本', placeholder: '16' },
+  { key: 'orm', label: 'ORM / 数据访问', placeholder: 'MyBatis / JPA' },
+  { key: 'migrationTool', label: '迁移工具', placeholder: 'Flyway / Liquibase' },
+  { key: 'hosting', label: '部署方式', placeholder: '本地 / Docker / 托管服务', wide: true },
+]
+
+const BUILD_CONFIG_PRESETS: readonly StructuredFieldPreset[] = [
+  { key: 'packageManager', label: '包管理器', options: [{ label: 'npm', value: 'npm' }, { label: 'pnpm', value: 'pnpm' }, { label: 'yarn', value: 'yarn' }, { label: 'bun', value: 'bun' }] },
+  { key: 'installCommand', label: '安装依赖命令', placeholder: 'npm install' },
+  { key: 'testCommand', label: '测试命令', placeholder: 'npm test' },
+  { key: 'buildCommand', label: '构建命令', placeholder: 'npm run build' },
+  { key: 'startCommand', label: '启动命令', placeholder: 'npm run dev' },
+  { key: 'lintCommand', label: '静态检查命令', placeholder: 'npm run lint' },
+  { key: 'outputDir', label: '构建输出目录', placeholder: 'dist', wide: true, hint: '生成物输出目录，例如 dist、build 或 target。' },
+]
 
 const form = reactive({
   projectKey: '',
@@ -60,11 +102,11 @@ const editForm = reactive({
   status: 'active',
   defaultBranch: 'main',
   developmentRules: '',
-  frontendStack: '{}',
-  backendStack: '{}',
-  databaseStack: '{}',
-  buildConfig: '{}',
-  settings: '{}',
+  frontendStack: {} as Record<string, unknown>,
+  backendStack: {} as Record<string, unknown>,
+  databaseStack: {} as Record<string, unknown>,
+  buildConfig: {} as Record<string, unknown>,
+  settings: {} as Record<string, unknown>,
 })
 const localRepoForm = reactive({
   localPath: '',
@@ -89,8 +131,8 @@ const gitlabRepoForm = reactive({
 const activeCount = computed(() => rows.value.filter((item) => item.status === 'active').length)
 const archivedCount = computed(() => rows.value.filter((item) => item.status === 'archived').length)
 
-const statusLabels: Record<string, string> = { active: '进行中', paused: '已暂停', archived: '已归档', invalid: '异常', disabled: '已禁用' }
-function statusLabel(status: string) { return statusLabels[status] ?? status }
+function projectStatusLabel(status: string) { return translateStatus(status, 'project') }
+function repositoryStatusLabel(status: string) { return translateStatus(status, 'repository') }
 function stackText(value?: Record<string, unknown>) {
   if (!value || !Object.keys(value).length) return ''
   return Object.entries(value).slice(0, 3).map(([key, item]) => key + ': ' + String(item)).join(' · ')
@@ -174,19 +216,25 @@ async function create() {
   }
 }
 
+function cloneRecord(value?: Record<string, unknown>) {
+  if (!value) return {}
+  try { return JSON.parse(JSON.stringify(value)) as Record<string, unknown> } catch { return { ...value } }
+}
+
 function openEdit(project: ProjectRow) {
   selectedProject.value = project
+  editTab.value = 'basic'
   Object.assign(editForm, {
     name: project.name,
     description: project.description ?? '',
     status: project.status,
     defaultBranch: project.defaultBranch,
     developmentRules: project.developmentRules ?? '',
-    frontendStack: JSON.stringify(project.frontendStack ?? {}, null, 2),
-    backendStack: JSON.stringify(project.backendStack ?? {}, null, 2),
-    databaseStack: JSON.stringify(project.databaseStack ?? {}, null, 2),
-    buildConfig: JSON.stringify(project.buildConfig ?? {}, null, 2),
-    settings: '{}',
+    frontendStack: cloneRecord(project.frontendStack),
+    backendStack: cloneRecord(project.backendStack),
+    databaseStack: cloneRecord(project.databaseStack),
+    buildConfig: cloneRecord(project.buildConfig),
+    settings: cloneRecord(project.settings),
   })
   editing.value = true
 }
@@ -203,11 +251,11 @@ async function saveEdit() {
         status: editForm.status,
         defaultBranch: editForm.defaultBranch,
         developmentRules: editForm.developmentRules,
-        frontendStack: JSON.parse(editForm.frontendStack || '{}'),
-        backendStack: JSON.parse(editForm.backendStack || '{}'),
-        databaseStack: JSON.parse(editForm.databaseStack || '{}'),
-        buildConfig: JSON.parse(editForm.buildConfig || '{}'),
-        settings: JSON.parse(editForm.settings || '{}'),
+        frontendStack: editForm.frontendStack,
+        backendStack: editForm.backendStack,
+        databaseStack: editForm.databaseStack,
+        buildConfig: editForm.buildConfig,
+        settings: editForm.settings,
       }),
     })
     editing.value = false
@@ -361,7 +409,7 @@ async function unlinkRepository(repo: RepositoryRow) {
             <b>{{ project.name }}</b>
             <small>{{ project.projectKey }} · {{ project.defaultBranch }}</small>
           </div>
-          <span class="fc-status" :class="project.status">{{ statusLabel(project.status) }}</span>
+          <span class="fc-status" :class="project.status">{{ projectStatusLabel(project.status) }}</span>
         </div>
         <p class="project-desc">{{ project.description || '暂无项目说明' }}</p>
         <div class="project-stack">
@@ -390,17 +438,39 @@ async function unlinkRepository(repo: RepositoryRow) {
       </div>
     </a-modal>
 
-    <a-modal v-model:open="editing" title="编辑项目配置" width="760px" @ok="saveEdit">
-      <div class="fc-form-grid">
+    <a-modal v-model:open="editing" title="编辑项目配置" width="860px" ok-text="保存配置" cancel-text="取消" @ok="saveEdit">
+      <div class="repo-mode-tabs project-edit-tabs">
+        <button type="button" :class="{ active: editTab === 'basic' }" @click="editTab = 'basic'">基本信息</button>
+        <button type="button" :class="{ active: editTab === 'stack' }" @click="editTab = 'stack'">技术栈</button>
+        <button type="button" :class="{ active: editTab === 'build' }" @click="editTab = 'build'">构建配置</button>
+      </div>
+
+      <div v-if="editTab === 'basic'" class="fc-form-grid">
         <div class="fc-field"><label>项目名称</label><input v-model="editForm.name" class="fc-input" /></div>
         <div class="fc-field"><label>状态</label><select v-model="editForm.status" class="fc-select"><option value="active">进行中</option><option value="paused">已暂停</option><option value="archived">已归档</option></select></div>
         <div class="fc-field"><label>默认分支</label><input v-model="editForm.defaultBranch" class="fc-input" /></div>
         <div class="fc-field"><label>开发规范</label><textarea v-model="editForm.developmentRules" class="fc-textarea" rows="3" placeholder="例如：必须包含自动化测试，使用 TypeScript/Vue 3，禁止引入大型框架" /></div>
         <div class="fc-field span-2"><label>项目描述</label><textarea v-model="editForm.description" class="fc-textarea" rows="2" /></div>
-        <div class="fc-field"><label>前端技术栈 JSON</label><textarea v-model="editForm.frontendStack" class="fc-textarea" rows="4" /></div>
-        <div class="fc-field"><label>后端技术栈 JSON</label><textarea v-model="editForm.backendStack" class="fc-textarea" rows="4" /></div>
-        <div class="fc-field"><label>数据库技术栈 JSON</label><textarea v-model="editForm.databaseStack" class="fc-textarea" rows="4" /></div>
-        <div class="fc-field"><label>构建配置 JSON</label><textarea v-model="editForm.buildConfig" class="fc-textarea" rows="4" /></div>
+      </div>
+
+      <div v-else-if="editTab === 'stack'" class="project-config-stack">
+        <section class="project-config-section">
+          <div class="project-config-head"><div><b>前端技术栈</b><small>框架、语言、构建工具和测试方案</small></div><span class="fc-chip">{{ Object.keys(editForm.frontendStack).length }} 项</span></div>
+          <StructuredDataEditor v-model="editForm.frontendStack" :presets="FRONTEND_STACK_PRESETS" add-label="添加前端自定义项" empty-text="尚未配置前端技术栈" />
+        </section>
+        <section class="project-config-section">
+          <div class="project-config-head"><div><b>后端技术栈</b><small>服务框架、运行时和接口风格</small></div><span class="fc-chip">{{ Object.keys(editForm.backendStack).length }} 项</span></div>
+          <StructuredDataEditor v-model="editForm.backendStack" :presets="BACKEND_STACK_PRESETS" add-label="添加后端自定义项" empty-text="尚未配置后端技术栈" />
+        </section>
+        <section class="project-config-section">
+          <div class="project-config-head"><div><b>数据库技术栈</b><small>数据库类型、版本、数据访问和迁移方式</small></div><span class="fc-chip">{{ Object.keys(editForm.databaseStack).length }} 项</span></div>
+          <StructuredDataEditor v-model="editForm.databaseStack" :presets="DATABASE_STACK_PRESETS" add-label="添加数据库自定义项" empty-text="尚未配置数据库技术栈" />
+        </section>
+      </div>
+
+      <div v-else class="project-config-section">
+        <div class="project-config-head"><div><b>构建与验证配置</b><small>安装、测试、构建、启动和输出目录</small></div><span class="fc-chip">{{ Object.keys(editForm.buildConfig).length }} 项</span></div>
+        <StructuredDataEditor v-model="editForm.buildConfig" :presets="BUILD_CONFIG_PRESETS" add-label="添加构建自定义项" empty-text="尚未配置构建命令" />
       </div>
     </a-modal>
 
@@ -413,7 +483,7 @@ async function unlinkRepository(repo: RepositoryRow) {
           <div class="repo-copy">
             <div class="repo-title-line"><b>{{ repo.projectPath }}</b><span class="fc-chip accent">{{ repo.provider === 'local' ? '本地 Git' : 'GitLab' }}</span><span v-if="repo.primary" class="fc-chip success">主仓库</span></div>
             <small class="fc-mono">{{ repoAddress(repo) }}</small>
-            <small>{{ repo.defaultBranch }} · {{ repo.repositoryRole || 'primary' }} · {{ statusLabel(repo.status) }}</small>
+            <small>{{ repo.defaultBranch }} · {{ repositoryRoleLabel(repo.repositoryRole || 'primary') }} · {{ repositoryStatusLabel(repo.status) }}</small>
           </div>
           <div class="repo-actions">
             <button class="fc-btn small" @click="checkRepository(repo)">检查</button>
@@ -489,6 +559,13 @@ async function unlinkRepository(repo: RepositoryRow) {
 .repo-mode-tabs { display: flex; gap: 6px; margin-bottom: 13px; padding: 3px; width: fit-content; border-radius: 9px; background: var(--fc-surface-3); }
 .repo-mode-tabs button { height: 29px; padding: 0 11px; display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 7px; background: transparent; color: var(--fc-muted); cursor: pointer; }
 .repo-mode-tabs button.active { background: var(--fc-surface); color: var(--fc-text); box-shadow: var(--fc-shadow-sm); }
+.project-edit-tabs { margin-bottom: 14px; }
+.project-config-stack { display: grid; gap: 12px; }
+.project-config-section { padding: 13px; border: 1px solid var(--fc-border); border-radius: 12px; background: var(--fc-surface); }
+.project-config-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 11px; padding-bottom: 9px; border-bottom: 1px solid var(--fc-border); }
+.project-config-head > div { display: flex; flex-direction: column; gap: 2px; }
+.project-config-head b { font-size: 12.5px; }
+.project-config-head small { color: var(--fc-muted); font-size: 10px; }
 @media (max-width: 1000px) { .project-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .project-grid { grid-template-columns: 1fr; } .project-stats { grid-template-columns: 1fr; } }
 </style>

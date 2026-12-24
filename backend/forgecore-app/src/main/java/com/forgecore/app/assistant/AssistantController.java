@@ -34,6 +34,12 @@ public class AssistantController {
     return service.capabilities();
   }
 
+  @GetMapping("/cli-models")
+  @PreAuthorize("isAuthenticated()")
+  public List<AssistantService.CliModelCatalogView> cliModels(Authentication auth) {
+    return service.cliModels(CurrentOrganization.require(auth));
+  }
+
   @GetMapping("/conversations")
   public List<Map<String,Object>> list(@AuthenticationPrincipal Jwt jwt, Authentication auth, @RequestParam(required = false) UUID projectId) {
     return service.listConversations(CurrentOrganization.require(auth), UUID.fromString(jwt.getSubject()), CurrentOrganization.isAdmin(jwt), projectId);

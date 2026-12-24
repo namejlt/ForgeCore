@@ -11,7 +11,7 @@ class DatabaseMigrationIntegrationTest {
   @Test void appliesPostgresMigrationsAndEnforcesOrganizationRls() throws Exception {
     try (EmbeddedPostgres pg = EmbeddedPostgres.builder().start()) {
       JdbcTemplate admin = new JdbcTemplate(pg.getPostgresDatabase());
-      for (String migration : List.of("V001__forgecore_core_schema.sql", "V002__row_level_security.sql", "V003__local_identity_and_approval.sql", "V004__knowledge_pgvector.sql", "V005__quality_delivery_and_gitlab.sql", "V006__function_search_path_hardening.sql", "V007__requirement_attachments.sql", "V008__loopforge_workspace.sql", "V009__reconcile_run_node_projection.sql")) admin.execute(new ClassPathResource("db/migration/" + migration).getContentAsString(StandardCharsets.UTF_8));
+      for (String migration : List.of("V001__forgecore_core_schema.sql", "V002__row_level_security.sql", "V003__local_identity_and_approval.sql", "V004__knowledge_pgvector.sql", "V005__quality_delivery_and_gitlab.sql", "V006__function_search_path_hardening.sql", "V007__requirement_attachments.sql", "V008__loopforge_workspace.sql", "V009__reconcile_run_node_projection.sql", "V010__workflow_template_catalog.sql", "V011__run_schedules.sql")) admin.execute(new ClassPathResource("db/migration/" + migration).getContentAsString(StandardCharsets.UTF_8));
       admin.execute("CREATE ROLE forgecore_app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS");
       admin.execute("GRANT USAGE ON SCHEMA forgecore TO forgecore_app");
       admin.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA forgecore TO forgecore_app");
@@ -26,7 +26,8 @@ class DatabaseMigrationIntegrationTest {
       admin.update("INSERT INTO forgecore.fc_project(id, organization_id, project_key, name, status, default_branch) VALUES (?, ?, 'P2', 'Project Two', 'active', 'main')", project2, org2);
       admin.update("INSERT INTO forgecore.fc_gitlab_webhook_event(id, organization_id, gitlab_project_id, event_uuid, event_type, payload) VALUES (?, ?, 1, 'e1', 'Pipeline Hook', '{}'::jsonb)", UUID.randomUUID(), org1);
       admin.update("INSERT INTO forgecore.fc_gitlab_webhook_event(id, organization_id, gitlab_project_id, event_uuid, event_type, payload) VALUES (?, ?, 2, 'e2', 'Pipeline Hook', '{}'::jsonb)", UUID.randomUUID(), org2);
-      UUID req1 = UUID.randomUUID(), req2 = UUID.randomUUID();
+      admin.update("INSERT INTO forgecore.fc_workflow_template(id, organization_id, project_id, template_code, name, category, scope, status) VALUES (?, ?, ?, 'TPL1', 'Template One', 'custom', 'project', 'active')", UUID.randomUUID(), org1, project1);
+      admin.update("INSERT INTO forgecore.fc_workflow_template(id, organization_id, project_id, template_code, name, category, scope, status) VALUES (?, ?, ?, 'TPL2', 'Template Two', 'custom', 'project', 'active')", UUID.randomUUID(), org2, project2);      UUID req1 = UUID.randomUUID(), req2 = UUID.randomUUID();
       admin.update("INSERT INTO forgecore.fc_requirement(id, organization_id, project_id, requirement_key, title) VALUES (?, ?, ?, 'R1', 'Req One')", req1, org1, project1);
       admin.update("INSERT INTO forgecore.fc_requirement(id, organization_id, project_id, requirement_key, title) VALUES (?, ?, ?, 'R2', 'Req Two')", req2, org2, project2);
       admin.update("INSERT INTO forgecore.fc_annotation(id, organization_id, project_id, entity_type, entity_id, content) VALUES (?, ?, ?, 'requirement', ?, 'note-one')", UUID.randomUUID(), org1, project1, req1);
@@ -49,6 +50,9 @@ class DatabaseMigrationIntegrationTest {
         assertThat(count(app, "forgecore.fc_requirement_attachment", org1)).isEqualTo(1);
         assertThat(count(app, "forgecore.fc_requirement_attachment", org2)).isEqualTo(1);
         assertThat(count(app, "forgecore.fc_requirement_attachment", null)).isZero();
+        assertThat(count(app, "forgecore.fc_workflow_template", org1)).isEqualTo(1);
+        assertThat(count(app, "forgecore.fc_workflow_template", org2)).isEqualTo(1);
+        assertThat(count(app, "forgecore.fc_workflow_template", null)).isZero();
         assertThat(count(app, "forgecore.fc_annotation", org1)).isEqualTo(1);
         assertThat(count(app, "forgecore.fc_annotation", org2)).isEqualTo(1);
         assertThatThrownBy(() -> insertWebhookAs(app, org1, org2, "cross-tenant")).isInstanceOf(SQLException.class);

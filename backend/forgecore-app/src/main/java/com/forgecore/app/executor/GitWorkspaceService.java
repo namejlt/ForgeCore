@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.forgecore.app.persistence.TenantDatabase;
 import com.forgecore.app.project.LocalGitService;
 import com.forgecore.app.secret.SecretResolver;
+import com.forgecore.runner.ProcessEnvironment;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -21,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -29,19 +31,27 @@ public class GitWorkspaceService {
   private static final String RUN_MARKER = ".forgecore-run-context.json";
   private final TenantDatabase db;
   private final SecretResolver secrets;
+  private final SandboxSupport sandbox;
   private final Path workspaceRoot;
   private final LocalGitService localGit = new LocalGitService();
   private final ObjectMapper markerJson = new ObjectMapper();
   private final ConcurrentMap<UUID, WorkspaceContext> activeWorkspaces = new ConcurrentHashMap<>();
   private final ConcurrentMap<UUID, Object> workspaceLocks = new ConcurrentHashMap<>();
 
+  @Autowired
   public GitWorkspaceService(
       TenantDatabase db,
       SecretResolver secrets,
+      SandboxSupport sandbox,
       @Value("${forgecore.executor.workspace-root:./.forgecore-data/workspaces}") String workspaceRoot) {
     this.db = db;
     this.secrets = secrets;
+    this.sandbox = sandbox;
     this.workspaceRoot = Path.of(workspaceRoot).toAbsolutePath().normalize();
+  }
+
+  public GitWorkspaceService(TenantDatabase db, SecretResolver secrets, String workspaceRoot) {
+    this(db, secrets, SandboxSupport.disabled(), workspaceRoot);
   }
 
   public WorkspaceContext prepare(UUID org, UUID projectId, UUID runId, UUID attemptId, List<UUID> selectedRepositories) {
@@ -211,6 +221,7 @@ public class GitWorkspaceService {
       ProcessBuilder pb = new ProcessBuilder(command);
       if (workDir != null) pb.directory(workDir.toFile());
       pb.redirectErrorStream(true);
+      ProcessEnvironment.sanitize(pb);
       pb.environment().put("GIT_TERMINAL_PROMPT", "0");
       String token = secretRef == null || secretRef.isBlank() ? null : secrets.resolve(secretRef);
       if (token != null) {
@@ -265,15 +276,28 @@ public class GitWorkspaceService {
 
   private CommandPart runShell(Path workspace, String command, Duration timeout) {
     Path outputFile = null;
+    Path commandHome = null;
     long started = System.nanoTime();
     try {
-      List<String> argv = isWindows()
-          ? List.of(System.getenv().getOrDefault("ComSpec", "cmd.exe"), "/d", "/s", "/c", command)
-          : List.of("/bin/sh", "-lc", command);
+      List<String> argv = sandbox.dockerEnabled()
+          ? sandbox.shellCommand(workspace, command)
+          : isWindows()
+            ? List.of(System.getenv().getOrDefault("ComSpec", "cmd.exe"), "/d", "/s", "/c", command)
+            : List.of("/bin/sh", "-lc", command);
       ProcessBuilder pb = new ProcessBuilder(argv);
       if (workspace != null) pb.directory(workspace.toFile());
       pb.redirectErrorStream(true);
-      pb.environment().put("CI", "1");
+      ProcessEnvironment.sanitize(pb);
+      if (!sandbox.dockerEnabled()) {
+        commandHome = Files.createTempDirectory("forgecore-command-home-");
+        Map<String, String> isolated = new LinkedHashMap<>();
+        isolated.put("CI", "1");
+        isolated.put("HOME", commandHome.toString());
+        isolated.put("USERPROFILE", commandHome.toString());
+        pb.environment().putAll(isolated);
+      } else {
+        pb.environment().put("CI", "1");
+      }
       outputFile = Files.createTempFile("forgecore-command-", ".log");
       pb.redirectOutput(outputFile.toFile());
       Process process = pb.start();
@@ -294,7 +318,17 @@ public class GitWorkspaceService {
       if (outputFile != null) {
         try { Files.deleteIfExists(outputFile); } catch (IOException ignored) {}
       }
+      if (commandHome != null) deleteTree(commandHome);
     }
+  }
+
+  private static void deleteTree(Path root) {
+    if (root == null || !Files.exists(root)) return;
+    try (var paths = Files.walk(root)) {
+      paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+        try { Files.deleteIfExists(path); } catch (IOException ignored) {}
+      });
+    } catch (IOException ignored) {}
   }
 
   private List<RepositoryInfo> selectRepositories(List<RepositoryInfo> linked, List<UUID> selected) {

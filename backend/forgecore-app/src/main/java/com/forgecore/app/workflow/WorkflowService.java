@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -28,10 +29,17 @@ public class WorkflowService {
   private static final TypeReference<Map<String,Object>> MAP = new TypeReference<>() {};
   private final TenantDatabase db;
   private final ObjectMapper json;
+  private final WorkflowTemplateService templates;
 
-  public WorkflowService(TenantDatabase db, ObjectMapper json) {
+  @Autowired
+  public WorkflowService(TenantDatabase db, ObjectMapper json, WorkflowTemplateService templates) {
     this.db = db;
     this.json = json;
+    this.templates = templates;
+  }
+
+  public WorkflowService(TenantDatabase db, ObjectMapper json) {
+    this(db, json, new WorkflowTemplateService(db, json));
   }
 
   public List<Map<String,Object>> list(UUID org) {
@@ -42,63 +50,6 @@ public class WorkflowService {
     return db.inTenant(org, jdbc -> ApiMaps.camel(jdbc.queryForList(
         "SELECT w.id, w.workflow_code, w.name, w.category, w.status, w.project_id, w.created_at FROM forgecore.fc_workflow_definition w WHERE w.organization_id = ? AND (? OR w.project_id IS NULL OR EXISTS (SELECT 1 FROM forgecore.fc_project_member m WHERE m.organization_id = w.organization_id AND m.project_id = w.project_id AND m.user_id = ?)) ORDER BY w.created_at DESC",
         org, admin, userId)));
-  }
-
-  public List<Map<String,Object>> templates() {
-    return List.of(
-        template("SOP-01", "product_delivery", "产品研发完整流程", "从需求分析、方案设计、开发、质量门禁到发布审批"),
-        template("SOP-02", "feature_iteration", "功能迭代流程", "面向已有产品的需求迭代与回归验证"),
-        template("SOP-03", "bugfix", "缺陷修复流程", "面向真实缺陷的定位、修复、测试和交付"),
-        template("SOP-04", "maintenance", "维护重构流程", "面向技术债、依赖升级和结构性重构"),
-        localDeliveryTemplate());
-  }
-
-  private Map<String,Object> template(String code, String category, String name, String description) {
-    List<WorkflowNode> nodes = List.of(
-        new WorkflowNode("start", NodeType.START, null, 30, null, Map.of("role", "control"), "开始", 80.0, 180.0),
-        new WorkflowNode("analyze", NodeType.AGENT, null, 900, 20000L, Map.of("role", "analysis", "requiresAgentBinding", true, "outputArtifactType", "requirement_prd", "artifactKey", "prd.main", "artifactName", "需求分析 PRD"), "需求分析", 340.0, 180.0),
-        new WorkflowNode("design", NodeType.AGENT, null, 900, 20000L, Map.of("role", "design", "requiresAgentBinding", true), "方案设计", 600.0, 180.0),
-        new WorkflowNode("gate", NodeType.HUMAN_GATE, null, 60, null, Map.of("approvalCode", "G04", "approvalType", "architecture"), "架构评审", 860.0, 180.0),
-        new WorkflowNode("implement", NodeType.AGENT, null, 1800, 40000L, Map.of("role", "implementation", "requiresAgentBinding", true), "编码实现", 1120.0, 180.0),
-        new WorkflowNode("quality", NodeType.QUALITY_GATE, null, 300, null, Map.of("checkCode", "quality-gate"), "质量门禁", 1380.0, 180.0),
-        new WorkflowNode("end", NodeType.END, null, 30, null, Map.of("role", "control"), "完成", 1640.0, 180.0));
-    List<WorkflowEdge> edges = List.of(
-        new WorkflowEdge("start", "analyze", null, "edge-start-analyze", null),
-        new WorkflowEdge("analyze", "design", null, "edge-analyze-design", null),
-        new WorkflowEdge("design", "gate", null, "edge-design-gate", null),
-        new WorkflowEdge("gate", "implement", null, "edge-gate-implement", null),
-        new WorkflowEdge("implement", "quality", null, "edge-implement-quality", null),
-        new WorkflowEdge("quality", "end", null, "edge-quality-end", null));
-    Map<String,Object> out = new LinkedHashMap<>();
-    out.put("templateCode", code);
-    out.put("workflowCode", code.toLowerCase(Locale.ROOT).replace('-', '_'));
-    out.put("name", name);
-    out.put("category", category);
-    out.put("description", description);
-    out.put("spec", new WorkflowGraph(nodes, edges));
-    return out;
-  }
-
-  private Map<String,Object> localDeliveryTemplate() {
-    List<WorkflowNode> nodes = List.of(
-        new WorkflowNode("start", NodeType.START, null, 30, null, Map.of("role", "control"), "开始", 80.0, 180.0),
-        new WorkflowNode("analyze", NodeType.AGENT, null, 600, 20000L, Map.of("role", "analysis", "outputArtifactType", "requirement_prd", "artifactKey", "prd.main", "artifactName", "需求分析 PRD", "networkAccess", true), "需求分析", 360.0, 180.0),
-        new WorkflowNode("implement", NodeType.AGENT, null, 2400, 60000L, Map.of("role", "implementation", "networkAccess", true), "编码实现", 640.0, 180.0),
-        new WorkflowNode("verify", NodeType.TEST, null, 600, null, Map.of("role", "test", "command", "npm test", "checkCode", "unit-tests"), "运行测试", 920.0, 180.0),
-        new WorkflowNode("end", NodeType.END, null, 30, null, Map.of("role", "control"), "完成", 1200.0, 180.0));
-    List<WorkflowEdge> edges = List.of(
-        new WorkflowEdge("start", "analyze", null, "edge-start-analyze", null),
-        new WorkflowEdge("analyze", "implement", null, "edge-analyze-implement", null),
-        new WorkflowEdge("implement", "verify", null, "edge-implement-verify", null),
-        new WorkflowEdge("verify", "end", null, "edge-verify-end", null));
-    Map<String,Object> out = new LinkedHashMap<>();
-    out.put("templateCode", "LOCAL-01");
-    out.put("workflowCode", "local_delivery");
-    out.put("name", "AI 本地交付流程");
-    out.put("category", "product_delivery");
-    out.put("description", "通过真实 Codex CLI / DeepSeek Harness CLI 完成需求分析、编码实现、测试验证和本地 Git 提交");
-    out.put("spec", new WorkflowGraph(nodes, edges));
-    return out;
   }
 
   public Map<String,Object> create(UUID org, UUID user, CreateWorkflow request) {
@@ -209,25 +160,31 @@ public class WorkflowService {
 
   public Map<String,Object> instantiateTemplate(UUID org, UUID user, InstantiateTemplate request) {
     if (request == null || request.projectId() == null) throw new IllegalArgumentException("projectId is required");
-    String templateCode = blank(request.templateCode()) ? "LOCAL-01" : request.templateCode().trim().toUpperCase(Locale.ROOT);
-    Map<String,Object> template = templates().stream().filter(item -> templateCode.equals(String.valueOf(item.get("templateCode")))).findFirst()
-        .orElseThrow(() -> new IllegalArgumentException("Workflow template not found: " + templateCode));
+    String templateCode = blank(request.templateCode()) && request.templateVersionId() == null ? "LOCAL-01" : request.templateCode();
+    WorkflowTemplateService.ResolvedTemplate template = templates.resolvePublished(org, request.templateVersionId(), templateCode);
     requireProjectById(org, request.projectId());
     ensureDefaultTools(org);
-    WorkflowGraph source = (WorkflowGraph) template.get("spec");
-    String workflowCode = blank(request.workflowCode()) ? String.valueOf(template.get("workflowCode")) + "_" + UUID.randomUUID().toString().substring(0, 4) : request.workflowCode().trim();
-    String name = blank(request.name()) ? String.valueOf(template.get("name")) : request.name().trim();
+    String workflowCode = blank(request.workflowCode())
+        ? template.templateCode().toLowerCase(Locale.ROOT).replace('-', '_') + "_" + UUID.randomUUID().toString().substring(0, 4)
+        : request.workflowCode().trim();
+    String name = blank(request.name()) ? template.name() : request.name().trim();
     String executorKind = normalizeCliKind(blank(request.executorKind()) ? "codex" : request.executorKind());
-    Map<String,Object> workflow = create(org, user, new CreateWorkflow(request.projectId(), workflowCode, name, String.valueOf(template.get("category")), String.valueOf(template.get("description"))));
-    UUID workflowId = asUuid(workflow.get("id"));
     String model = blank(request.model()) ? null : request.model().trim();
+    Map<String,Object> preflight = templates.preflight(org, template.versionId(), request.projectId(), executorKind, model);
+    if (!Boolean.TRUE.equals(preflight.get("ready"))) {
+      throw new IllegalArgumentException("Template preflight failed: " + preflight.get("blockers"));
+    }
+    WorkflowGraph source = template.bundle().graph();
+    Map<String,Object> workflow = create(org, user, new CreateWorkflow(request.projectId(), workflowCode, name, template.category(), template.description()));
+    UUID workflowId = asUuid(workflow.get("id"));
     int index = 0;
     List<WorkflowNode> boundNodes = new ArrayList<>();
     for (WorkflowNode node : source.nodes()) {
       UUID agentVersionId = node.agentVersionId();
       if (node.type() == NodeType.AGENT) {
         String role = blank(stringValue(node.config().get("role"))) ? node.key() : stringValue(node.config().get("role"));
-        agentVersionId = ensureTemplateAgentVersion(org, user, request.projectId(), workflowCode, role, executorKind, model);
+        Map<String,Object> blueprint = templates.agentBlueprint(template.bundle(), role);
+        agentVersionId = ensureTemplateAgentVersion(org, user, request.projectId(), workflowCode, role, executorKind, model, blueprint);
       }
       double x = node.x() == null ? 80.0 + index * 280.0 : node.x();
       double y = node.y() == null ? 180.0 : node.y();
@@ -242,20 +199,34 @@ public class WorkflowService {
     result.put("workflow", workflow);
     result.put("version", published);
     result.put("spec", bound);
+    result.put("templateId", template.templateId());
+    result.put("templateVersionId", template.versionId());
+    result.put("templateVersionNo", template.versionNo());
+    result.put("preflight", preflight);
     return result;
   }
 
-  private UUID ensureTemplateAgentVersion(UUID org, UUID user, UUID projectId, String workflowCode, String role, String executorKind, String model) {
+  private UUID ensureTemplateAgentVersion(UUID org, UUID user, UUID projectId, String workflowCode, String role, String executorKind, String model, Map<String,Object> blueprint) {
     String normalizedRole = role == null ? "developer" : role.trim().toLowerCase(Locale.ROOT);
     String agentCode = truncate(workflowCode + "_" + normalizedRole, 100);
-    String roleName = switch (normalizedRole) {
+    String roleName = firstNonBlank(stringValue(blueprint == null ? null : blueprint.get("name")), switch (normalizedRole) {
       case "analysis" -> "需求分析 Agent";
       case "design" -> "方案设计 Agent";
       case "implementation", "developer" -> "编码实现 Agent";
       case "review", "reviewer" -> "代码评审 Agent";
       case "testing", "tester", "test" -> "测试验证 Agent";
       default -> "交付 Agent";
-    };
+    });
+    String prompt = firstNonBlank(stringValue(blueprint == null ? null : blueprint.get("prompt")), rolePrompt(normalizedRole));
+    List<String> tools = stringList(blueprint == null ? null : blueprint.get("toolAllowlist"));
+    if (tools.isEmpty()) tools = List.of("git","file","shell","test","artifact");
+    final List<String> templateTools = List.copyOf(tools);
+    Set<String> allowedTools = Set.of("git","file","shell","http","browser","database_readonly","mcp","ci","test","artifact");
+    for (String tool : tools) if (!allowedTools.contains(tool)) throw new IllegalArgumentException("Unsupported template tool: " + tool);
+    Map<String,Object> executionConfig = new LinkedHashMap<>(mapValue(blueprint == null ? null : blueprint.get("executionConfig")));
+    executionConfig.put("cliKind", executorKind);
+    if (blank(stringValue(executionConfig.get("sandboxMode")))) executionConfig.put("sandboxMode", "workspace-write");
+    if (!blank(model)) executionConfig.put("model", model);
     return db.inTenant(org, jdbc -> {
       UUID agentId = jdbc.query("SELECT id FROM forgecore.fc_agent_definition WHERE organization_id = ? AND agent_code = ?", (rs, row) -> rs.getObject(1, UUID.class), org, agentCode).stream().findFirst().orElse(null);
       if (agentId == null) {
@@ -263,24 +234,21 @@ public class WorkflowService {
         jdbc.update("INSERT INTO forgecore.fc_agent_definition(id, organization_id, project_id, agent_code, name, role_type, description, status, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)",
             agentId, org, projectId, agentCode, roleName, normalizedRole, "由工作流模板创建的真实 CLI Agent", user);
       }
-      Map<String,Object> executionConfig = new LinkedHashMap<>();
-      executionConfig.put("cliKind", executorKind);
-      executionConfig.put("sandboxMode", "workspace-write");
-      if (!blank(model)) executionConfig.put("model", model);
       String configJson = write(executionConfig);
-      String prompt = rolePrompt(normalizedRole);
-      String toolsJson = write(List.of("git","file","shell","test","artifact"));
-      List<Map<String,Object>> existing = jdbc.queryForList("SELECT id, status, execution_config::text AS execution_config FROM forgecore.fc_agent_version WHERE organization_id = ? AND agent_id = ? ORDER BY version_no DESC", org, agentId);
+      String toolsJson = write(templateTools);
+      List<Map<String,Object>> existing = jdbc.queryForList("SELECT id, status, system_prompt, tool_allowlist::text AS tool_allowlist, execution_config::text AS execution_config FROM forgecore.fc_agent_version WHERE organization_id = ? AND agent_id = ? ORDER BY version_no DESC", org, agentId);
       if (!existing.isEmpty()) {
         Map<String,Object> latest = existing.getFirst();
         Map<String,Object> saved = readMap(String.valueOf(latest.getOrDefault("execution_config", "{}")));
         boolean sameCli = executorKind.equals(normalizeCliKind(stringValue(saved.get("cliKind"))));
         boolean sameModel = blank(model) || model.equals(stringValue(saved.get("model")));
-        if ("published".equals(String.valueOf(latest.get("status"))) && sameCli && sameModel) return (UUID) latest.get("id");
+        boolean samePrompt = prompt.equals(stringValue(latest.get("system_prompt")));
+        boolean sameTools = toolsJson.equals(stringValue(latest.get("tool_allowlist")));
+        if ("published".equals(String.valueOf(latest.get("status"))) && sameCli && sameModel && samePrompt && sameTools) return (UUID) latest.get("id");
       }
       int next = existing.size() + 1;
       UUID versionId = UUID.randomUUID();
-      String checksumValue = checksum(configJson + "|" + prompt + "|{}|{}|" + toolsJson + "|" + UUID.randomUUID());
+      String checksumValue = checksum(configJson + "|" + prompt + "|{}|{}|" + toolsJson);
       jdbc.update("INSERT INTO forgecore.fc_agent_version(id, organization_id, agent_id, version_no, executor_type, system_prompt, input_schema, output_schema, tool_allowlist, knowledge_scope, execution_config, budget_config, checksum, status, created_by) VALUES (?, ?, ?, ?, 'cli', ?, '{}'::jsonb, '{}'::jsonb, ?::jsonb, '{}'::jsonb, ?::jsonb, '{}'::jsonb, ?, 'draft', ?)",
           versionId, org, agentId, next, prompt, toolsJson, configJson, checksumValue, user);
       jdbc.update("UPDATE forgecore.fc_agent_version SET status = 'published' WHERE organization_id = ? AND id = ?", org, versionId);
@@ -298,7 +266,6 @@ public class WorkflowService {
       default -> "你是 ForgeCore 软件交付 Agent。根据需求上下文完成当前节点目标，并以可验证的结果结束。";
     };
   }
-
   private void requireProjectById(UUID org, UUID projectId) {
     db.inTenant(org, jdbc -> {
       requireProject(jdbc, org, projectId);
@@ -375,6 +342,8 @@ public class WorkflowService {
   }
 
   private static String stringValue(Object value) { return value == null ? null : String.valueOf(value); }
+  private static String firstNonBlank(String first, String second) { return first != null && !first.isBlank() ? first : second; }
+  private static List<String> stringList(Object value) { if (!(value instanceof List<?> list)) return List.of(); List<String> out = new ArrayList<>(); for (Object item : list) if (item != null) out.add(String.valueOf(item)); return out; }
   private static String truncate(String value, int limit) { return value == null ? null : value.length() <= limit ? value : value.substring(0, limit); }
   private static UUID asUuid(Object value) { return value instanceof UUID id ? id : null; }
   private static boolean blank(String value) { return value == null || value.isBlank(); }
@@ -401,5 +370,9 @@ public class WorkflowService {
 
   public record CreateWorkflow(UUID projectId, String workflowCode, String name, String category, String description) {}
   public record VersionRequest(String specSchemaVersion, WorkflowGraph spec) {}
-  public record InstantiateTemplate(UUID projectId, String templateCode, String workflowCode, String name, String executorKind, String model) {}
+  public record InstantiateTemplate(UUID projectId, String templateCode, String workflowCode, String name, String executorKind, String model, UUID templateVersionId) {
+    public InstantiateTemplate(UUID projectId, String templateCode, String workflowCode, String name, String executorKind, String model) {
+      this(projectId, templateCode, workflowCode, name, executorKind, model, null);
+    }
+  }
 }

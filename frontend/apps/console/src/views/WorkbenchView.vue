@@ -16,10 +16,13 @@ interface RepositoryRow { id: string; provider: string; projectPath: string; loc
 interface WorkflowRow { id: string; workflowCode: string; name: string; category: string; projectId?: string }
 interface VersionRow { id: string; versionNo: number; status: string }
 interface WorkflowOption { workflowId: string; workflowName: string; versionId: string; versionNo: number }
+interface CliModelOption { modelCode: string; displayName: string; description?: string }
+interface CliModelCatalog { cliKind: string; defaultModel?: string; models: CliModelOption[]; source?: string }
 
 const router = useRouter()
 const projects = ref<ProjectRow[]>([])
 const capabilities = ref<Capability[]>([])
+const modelCatalogs = ref<CliModelCatalog[]>([])
 const conversations = ref<ConversationRow[]>([])
 const repositories = ref<RepositoryRow[]>([])
 const selectedRepositoryIds = ref<string[]>([])
@@ -40,6 +43,15 @@ const messageScroll = ref<HTMLElement | null>(null)
 
 const selectedProject = computed(() => projects.value.find((item) => item.id === selectedProjectId.value) ?? null)
 const selectedCapability = computed(() => capabilities.value.find((item) => item.id === selectedExecutor.value) ?? null)
+const activeModelCatalog = computed(() => modelCatalogs.value.find((item) => item.cliKind === selectedExecutor.value) ?? null)
+const activeModelOptions = computed<CliModelOption[]>(() => {
+  const options = activeModelCatalog.value?.models ?? []
+  if (modelCode.value && !options.some((item) => item.modelCode === modelCode.value)) {
+    return [...options, { modelCode: modelCode.value, displayName: modelCode.value, description: '当前会话使用的模型' }]
+  }
+  return options
+})
+const defaultModelLabel = computed(() => activeModelCatalog.value?.defaultModel ? 'CLI 默认模型（' + activeModelCatalog.value.defaultModel + '）' : 'CLI 默认模型')
 const messages = computed(() => conversationDetail.value?.messages ?? [])
 const activeConversation = computed(() => conversations.value.find((item) => item.id === selectedConversationId.value) ?? null)
 const canSend = computed(() => Boolean(messageText.value.trim()) && !busy.value && Boolean(selectedProjectId.value))
@@ -62,18 +74,20 @@ watch(selectedProjectId, async (value) => {
   await Promise.all([loadConversations(), loadRepositories(), loadWorkflowOptions()])
 })
 
-watch(selectedExecutor, () => {
-  if (selectedExecutor.value === 'deepseek-harness' && !modelCode.value) modelCode.value = ''
-})
+function executorChanged() {
+  modelCode.value = ''
+}
 
 onMounted(async () => {
   try {
-    const [projectRows, capabilityRows] = await Promise.all([
+    const [projectRows, capabilityRows, modelCatalogRows] = await Promise.all([
       apiFetch<ProjectRow[]>('/api/v1/projects'),
       apiFetch<Capability[]>('/api/v1/assistant/capabilities'),
+      apiFetch<CliModelCatalog[]>('/api/v1/assistant/cli-models').catch(() => [] as CliModelCatalog[]),
     ])
     projects.value = projectRows
     capabilities.value = capabilityRows
+    modelCatalogs.value = modelCatalogRows
     const preferred = capabilityRows.find((item) => item.id === 'codex' && item.available) ?? capabilityRows.find((item) => item.available) ?? capabilityRows[0]
     if (preferred) selectedExecutor.value = preferred.id
     const savedProject = localStorage.getItem('forgecore.projectId')
@@ -426,13 +440,21 @@ function statusLabel(status: string) { return statusLabels[status] ?? status }
           </div>
           <div class="wb-context-chip">
             <AppIcon name="terminal" :size="15" />
-            <select v-model="selectedExecutor" class="wb-inline-select" :disabled="busy">
+            <select v-model="selectedExecutor" class="wb-inline-select" :disabled="busy" @change="executorChanged">
               <option v-for="capability in capabilities" :key="capability.id" :value="capability.id" :disabled="!capability.available">
                 {{ capability.name }}{{ capability.available ? '' : '（未安装）' }}
               </option>
             </select>
           </div>
-          <input v-model="modelCode" class="wb-model-input" placeholder="模型（可留空）" :disabled="busy" />
+          <div class="wb-context-chip wb-model-chip" :title="activeModelCatalog?.source || '当前 CLI 可用模型'">
+            <AppIcon name="sparkles" :size="15" />
+            <select v-model="modelCode" class="wb-inline-select wb-model-select" :disabled="busy" aria-label="选择模型">
+              <option value="">{{ defaultModelLabel }}</option>
+              <option v-for="model in activeModelOptions" :key="model.modelCode" :value="model.modelCode">
+                {{ model.displayName || model.modelCode }}<template v-if="model.displayName && model.displayName !== model.modelCode">（{{ model.modelCode }}）</template>
+              </option>
+            </select>
+          </div>
         </div>
         <div class="wb-composer">
           <textarea
@@ -629,7 +651,8 @@ function statusLabel(status: string) { return statusLabels[status] ?? status }
 .wb-context-row { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; flex-wrap: wrap; }
 .wb-context-chip { height: 30px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--fc-border); border-radius: 8px; background: var(--fc-surface); color: var(--fc-muted); }
 .wb-inline-select { max-width: 170px; border: 0; outline: 0; background: transparent; color: var(--fc-text-2); font-size: 11.5px; }
-.wb-model-input { height: 30px; min-width: 120px; flex: 1; padding: 0 9px; border: 1px solid var(--fc-border); border-radius: 8px; background: var(--fc-surface); color: var(--fc-text); outline: 0; font-size: 11.5px; }
+.wb-model-chip { min-width: 0; max-width: 280px; }
+.wb-model-select { max-width: 250px; }
 .wb-composer { overflow: hidden; border: 1px solid var(--fc-border-strong); border-radius: 14px; background: var(--fc-surface); box-shadow: 0 2px 8px rgba(15, 23, 42, .04); }
 .wb-composer:focus-within { border-color: color-mix(in srgb, var(--fc-accent) 55%, var(--fc-border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fc-accent) 11%, transparent); }
 .wb-composer textarea { width: 100%; min-height: 76px; max-height: 170px; resize: vertical; border: 0; outline: 0; padding: 12px 14px 6px; background: transparent; color: var(--fc-text); font-size: 13px; line-height: 1.65; }

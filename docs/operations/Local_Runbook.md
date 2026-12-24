@@ -1,565 +1,248 @@
-# ForgeCore 本地运行与 DeepSeek Harness 接入手册
+# ForgeCore 本地运行手册
 
-**更新日期**：2026-12-22
-**适用版本**：ForgeCore V1.5 本地运行模式
-**验证范围**：PostgreSQL 16.16、本地 API、本地对象存储、LocalWorkflowStarter、DeepSeek Harness CLI、真实需求开发与 Git 推送。
+**更新日期**：2026-12-24
+**适用模式**：`local` profile，不依赖 Temporal Server、GitLab、Kubernetes 或外部对象存储。
+**当前迁移**：V001–V011。
 
-## 1. 结论
+## 1. 本地运行基线
 
-ForgeCore 已可在本机以纯本地模式完整运行，不依赖 Temporal Server、GitLab、Kubernetes 或外部对象存储：
-
-- API 使用 `local` profile 启动，Outbox 自动驱动 `LocalWorkflowStarter` 执行 SOP。
-- Flyway 在应用启动时自动执行 V001 到 V009 迁移。
-- V004 在没有 pgvector 扩展的 PostgreSQL 上自动降级为纯全文模式。
-- Codex CLI 与 DeepSeek Harness CLI 均已接入 Java 原生 Runner。
-- 已使用 DeepSeek Harness 真实完成一次需求开发：需求分析、PRD 产物、G01 审批、代码实现、自动测试、G05 审批、质量门禁、G06 审批、Git 推送。
-- 该次端到端运行结果：Run 状态 `completed`，2 个 Artifact，Requirement 版本 2，7 个 `node:test` 用例通过，2 次 DeepSeek Harness 模型调用，累计 21056 tokens。
+- API 使用 `application-local.yml`：启用 `LocalWorkflowStarter`、Outbox、本地对象存储和 Cron 定时计划轮询。
+- 运行镜像/代码以当前工作区为准；迁移到 V010 模板目录、V011 定时计划。
+- Agent CLI 支持 Codex CLI 与 DeepSeek Harness；未实现节点类型在发布前被校验拒绝。
+- 本地默认 `process` 执行模式会清理子进程继承环境，仅注入节点需要的最小变量；生产隔离应使用 Docker 沙箱或受控 K8s Runner。
 
 ## 2. 本地依赖
 
-推荐路径与已验证环境：
+已验证路径示例（按实际环境调整）：
 
 - JDK 21：`D:\sys\jdk21`
 - Maven 3.9+：`D:\sys\maven`
-- Node.js：`D:\sys\node`（已验证 Node v26.15.1）
-- pnpm：本地可用 `pnpm.cmd`
-- Git：命令行可用 `git`
-- PostgreSQL 16.16：可使用 Docker Compose，或使用本机提取的 embedded PostgreSQL 二进制
-- DeepSeek Harness CLI：`dsh` 已加入 PATH
-- 模型网关：官方 DeepSeek API，或本地 OpenAI 兼容网关，例如已验证的 `http://127.0.0.1:15721/v1`
+- Node.js 20+：`D:\sys\node`
+- pnpm：可用 `pnpm.cmd`
+- Git：命令行可用
+- PostgreSQL 16：Docker Compose，或本机 embedded PostgreSQL
+- DeepSeek Harness：`dsh` 在 PATH；Codex：`codex` 在 PATH
 
-检查 CLI：
-
-```cmd
-dsh --help
-dsh --profile headless --help
+```powershell
+$env:JAVA_HOME='D:\sys\jdk21'
+$env:Path='D:\sys\jdk21\bin;D:\sys\maven\bin;D:\sys\node;' + $env:Path
+java -version
+mvn -version
+node --version
 dsh --version
 ```
 
-DeepSeek Harness headless 模式的关键参数：
+## 3. 启动 PostgreSQL
 
-- `--profile headless`：一次性任务模式，执行后退出。
-- `--json`：输出 JSONL 事件流。
-- `--permission-mode read-only` 或 `workspace-write`：控制文件修改权限。
-- `--approval-policy never`：本地自动化不交互确认。
-- `--patch FILE`：注入 ForgeCore 生成的模型路由配置。
-- `--session-id ID`：恢复已有会话。
-- 任务文本通过标准输入传入，使用 `-` 标记从 stdin 读取，避免命令行长度与大提示注入问题。
-
-## 3. 凭据与安全要求
-
-禁止把 API Key、Git Token 或任何明文密钥写入代码、数据库、日志或文档。ForgeCore 只保存 SecretRef：
-
-- DeepSeek Harness：`env:FORGECORE_DEEPSEEK_API_KEY`
-- Git：`env:FORGECORE_GIT_TOKEN`
-
-在启动 API 的同一个进程中设置环境变量。PowerShell 示例：
+### 3.1 Docker Compose
 
 ```powershell
-$env:FORGECORE_DEEPSEEK_API_KEY = "replace-from-secure-store"
-$env:FORGECORE_GIT_TOKEN = "replace-from-secure-store"
+docker compose -f compose.dev.yaml up -d postgres
 ```
 
-如果本机已通过 Codex 或 cc-switch 配置了本地模型网关凭据，可在不打印密钥的前提下复用：
+### 3.2 本机 embedded PostgreSQL（无 Docker）
+
+仓库本地数据目录示例为 `.forgecore-data/local-pg`：
 
 ```powershell
-$auth = ConvertFrom-Json (Get-Content -Raw "$env:USERPROFILE/.codex/auth.json")
-$env:FORGECORE_DEEPSEEK_API_KEY = $auth.OPENAI_API_KEY
+$pgctl='D:\code\github\ForgeCore\.forgecore-data\local-pg\pgsql\bin\pg_ctl.exe'
+$data='D:\code\github\ForgeCore\.forgecore-data\local-pg\data'
+$log='D:\code\github\ForgeCore\.forgecore-data\local-pg\pg.log'
+& $pgctl -D $data -l $log start
 ```
 
-DeepSeek Harness 的模型 Patch 只写入环境变量名 `AGENTFLOW_CLI_API_KEY`，不会把密钥值写入 Patch 文件。每个 Agent 执行使用独立的 DSH_HOME。
-
-## 4. 启动本地 PostgreSQL
-
-### 4.1 Docker Compose 方式
-
-仓库根目录已有 `compose.dev.yaml`，其中使用带 pgvector 的 PostgreSQL 16 镜像。启动后可跳过下一节的嵌入式 PostgreSQL 步骤。
-
-### 4.2 无 Docker 的嵌入式 PostgreSQL 方式
-
-本机已从 Maven 依赖 `embedded-postgres-binaries-windows-amd64` 提取 PostgreSQL 16.16，并复制到：
-
-```text
-.forgecore-data/local-pg/pgsql
-```
-
-首次初始化数据目录：
-
-```cmd
-.forgecore-data\local-pg\pgsql\bin\initdb.exe -D .forgecore-data\local-pg\data -U forgecore_owner -A trust -E UTF8 --locale=C
-```
-
-在 `.forgecore-data\local-pg\data\postgresql.conf` 中设置：
+首次使用需先执行 `initdb` 并创建 `forgecore` 数据库；`postgresql.conf` 至少设置：
 
 ```text
 port = 55432
-listen_addresses = 127.0.0.1
+listen_addresses = '127.0.0.1'
 ```
 
-启动数据库：
-
-```cmd
-.forgecore-data\local-pg\pgsql\bin\pg_ctl.exe -D .forgecore-data\local-pg\data -l .forgecore-data\local-pg\pg.log start
-```
-
-创建业务数据库 `forgecore`。提取的 embedded 二进制不含 `createdb` 与 `psql`，可使用任意 PostgreSQL 客户端，或使用 JDBC 连接 `postgres` 数据库执行 `CREATE DATABASE forgecore`。
-
-停止数据库：
-
-```cmd
-.forgecore-data\local-pg\pgsql\bin\pg_ctl.exe -D .forgecore-data\local-pg\data stop
-```
-
-## 5. 构建并启动后端 API
-
-### 5.1 构建
-
-```cmd
-set JAVA_HOME=D:\sys\jdk21
-set PATH=D:\sys\jdk21\bin;D:\sys\maven\bin;%PATH%
-mvn -s D:\download\forgecore-maven-settings.xml -f backend\pom.xml clean test
-mvn -s D:\download\forgecore-maven-settings.xml -f backend\pom.xml -pl forgecore-app -am package -DskipTests
-```
-
-### 5.2 运行环境变量
-
-- `FORGECORE_DB_HOST=127.0.0.1`
-- `FORGECORE_DB_PORT=55432`（Docker Compose 默认可用 5432）
-- `FORGECORE_DB_NAME=forgecore`
-- `FORGECORE_DB_USER=forgecore_owner`（仅本地演示；生产与 RLS 验收必须使用非 Owner、非 BYPASSRLS 账号）
-- `FORGECORE_DB_PASSWORD=local`
-- `FORGECORE_BOOTSTRAP_ORG_CODE=FORGECORE`
-- `FORGECORE_BOOTSTRAP_ORG_NAME=ForgeCore Local`
-- `FORGECORE_BOOTSTRAP_USERNAME=admin`
-- `FORGECORE_BOOTSTRAP_PASSWORD=LocalAdmin123!`
-- `FORGECORE_DEEPSEEK_BINARY=dsh`
-- `FORGECORE_DEEPSEEK_BASE_URL=http://127.0.0.1:15721/v1`
-- `FORGECORE_DEEPSEEK_API_KEY`：由安全来源注入，禁止写死
-- `FORGECORE_GIT_TOKEN`：本地 bare 仓库可用占位值；真实 GitLab 使用 PAT
-
-### 5.3 启动
-
-```cmd
-java -jar backend\forgecore-app\target\forgecore-app-0.1.0-SNAPSHOT.jar --spring.profiles.active=local
-```
-
-`application-local.yml` 已配置：
-
-- `forgecore.local-runtime.enabled=true`：使用 LocalWorkflowStarter，不依赖 Temporal Server。
-- `forgecore.temporal.client-enabled=false` 与 `worker-enabled=false`。
-- `forgecore.outbox.enabled=true`，轮询间隔 500ms。
-- `forgecore.executor.mode=local`。
-- `forgecore.object-storage.type=filesystem`。
-- 启动完成后 `LocalRunRecovery` 会扫描 `running` / `waiting_approval` 且没有活跃审批的本地运行，根据运行快照和节点投影自动恢复执行，避免 API 重启后内存中的审批信号丢失导致永久阻塞。
-
-健康检查：
-
-```cmd
-curl.exe -s http://127.0.0.1:8080/api/v1/health
-```
-
-预期响应：`{"status":"UP","service":"forgecore-api"}`。
-
-启动日志应包含 Flyway 成功执行或校验到 V009。若数据库没有 pgvector，V004 会记录 `pgvector extension is unavailable; ForgeCore knowledge runs in text-only mode`，应用继续启动；如果存在重启前尚未完成的本地运行，日志会出现 `LocalRunRecovery` 恢复记录。
-
-## 6. 启动前端控制台
-
-```cmd
-set PATH=D:\sys\node;%PATH%
-cd frontend\apps\console
-pnpm install
-pnpm generate:api
-pnpm typecheck
-pnpm test
-pnpm build
-pnpm dev
-```
-
-默认地址为 `http://localhost:5173`，Vite 将 `/api` 代理到 `http://localhost:8080`。
-
-说明：Node 26 下 Vitest 的 jsdom 环境可能与 Node 内置 `localStorage` 冲突。仓库已在 `frontend/apps/console/src/test/setup.ts` 提供测试环境内存存储，使 `pnpm test` 在本地 Node 26 上通过。
-
-## 7. 配置 DeepSeek Harness Agent CLI
-
-### 7.1 凭据绑定
-
-所有非认证、非 Webhook 的 JSON 写请求都必须带 `Idempotency-Key`。先调用 `/api/v1/auth/login` 获取 Access Token。
-
-请求示例：
-
-```http
-POST /api/v1/credential-bindings
-Idempotency-Key: 随机 GUID
-Authorization: Bearer ACCESS_TOKEN
-Content-Type: application/json
-
-{
- "projectId": "PROJECT_ID",
- "bindingType": "agent_cli",
- "providerKind": "deepseek-harness",
- "secretRef": "env:FORGECORE_DEEPSEEK_API_KEY"
-}
-```
-
-`providerKind` 推荐使用规范名 `deepseek-harness`；后端同时兼容别名 `dsh`。
-
-### 7.2 模型 Provider 与 Model Config
-
-```http
-POST /api/v1/models/providers
-Content-Type: application/json
-
-{
- "providerCode": "deepseek-local",
- "name": "DeepSeek Local Gateway",
- "providerType": "openai_compatible",
- "baseUrl": "http://127.0.0.1:15721/v1",
- "secretRef": "env:FORGECORE_DEEPSEEK_API_KEY",
- "config": {"api": "openai-completions", "harness": "dsh"}
-}
-```
-
-```http
-POST /api/v1/models/configs
-Content-Type: application/json
-
-{
- "providerId": "PROVIDER_ID",
- "modelCode": "deepseek-v4.1-flash",
- "displayName": "DeepSeek V4.1 Flash",
- "contextWindow": 1000000,
- "maxOutputTokens": 32768,
- "capabilities": {"toolUse": true, "reasoning": true},
- "pricing": {},
- "defaultParams": {"effort": "high"}
-}
-```
-
-### 7.3 工具与 Agent Version
-
-创建工具定义：`git`、`file`、`shell`。Agent v1 示例：
-
-```http
-POST /api/v1/agents/AGENT_ID/versions
-Content-Type: application/json
-
-{
- "executorType": "cli",
- "modelConfigId": "MODEL_CONFIG_ID",
- "systemPrompt": "You are a senior JavaScript engineer.",
- "executionConfig": {
- "cliKind": "deepseek-harness",
- "sandboxMode": "workspace-write",
- "effort": "high"
- },
- "toolAllowlist": ["git", "file", "shell"],
- "inputSchema": {},
- "outputSchema": {},
- "knowledgeScope": {},
- "budgetConfig": {"maxTokens": 40000}
-}
-```
-
-发布版本：`POST /api/v1/agents/AGENT_ID/versions/VERSION_ID/publish`。
-
-DeepSeek Harness 调用链：
-
-1. Runner 读取模型配置、sandboxMode、effort、sessionId 与 SecretRef。
-2. Runner 在独立 DSH_HOME 中生成 `forgecore-model.json`，只包含 baseURL、模型与环境变量名。
-3. Runner 通过 `dsh --profile headless --json --patch ... --permission-mode ... --approval-policy never -` 执行任务。
-4. Runner 解析 JSONL 的 `session`、`text`、`status.usage`、`final` 与 `error` 事件。
-5. 即使 DSH 进程退出码为 0，只要 `final.reason.kind` 不是 `completed`，Runner 仍判定执行失败并返回错误信息。
-6. token 用量汇总写入 `fc_model_usage`，provider_code 为 `deepseek-harness`。
-
-### 7.4 Codex CLI 配置
-
-Codex CLI 使用相同 Agent 机制，区别是：
-
-```json
-{
- "cliKind": "codex",
- "codexSandboxMode": "workspace-write",
- "effort": "high"
-}
-```
-
-可通过 `FORGECORE_CODEX_BINARY`、`FORGECORE_CODEX_BASE_URL`、`FORGECORE_CODEX_MODEL_CATALOG` 配置 Codex，凭据绑定使用 `providerKind=codex` 与 `env:FORGECORE_CODEX_API_KEY`。
-
-## 8. 通过 API 配置并执行真实需求开发流程
-
-以下步骤均调用 `/api/v1` 前缀。除登录与 Webhook 外，所有 POST、PUT、PATCH、DELETE 请求都必须带 `Idempotency-Key`。
-
-### 8.1 准备项目与仓库
-
-1. 调用 `POST /api/v1/projects` 创建项目，记录返回的 `id`。
-2. 调用 `PATCH /api/v1/projects/PROJECT_ID` 配置技术栈、构建命令与开发规范，例如 `testCommand=npm test`。
-3. 准备可克隆的 Git 仓库，初始分支为 `main`。
-4. 调用 `POST /api/v1/projects/PROJECT_ID/repositories` 绑定仓库：
- - `cloneUrl`：本地 bare 仓库路径或可达 Git URL
- - `defaultBranch=main`
- - `credentialSecretRef=env:FORGECORE_GIT_TOKEN`
- - `repositoryRole=primary`，`primary=true`
-5. 创建 DeepSeek Harness 凭据绑定、模型 Provider、Model Config、工具定义与 Agent 版本并发布。
-
-### 8.2 创建 SOP 工作流
-
-1. `POST /api/v1/workflows` 创建工作流，类别可使用 `custom`。
-2. `POST /api/v1/workflows/WORKFLOW_ID/versions` 提交工作流图。推荐已验证的 DAG：
-
-```text
-start
- analyze (AGENT, 分析师版本, outputArtifactType=requirement_prd)
- analysis_gate (HUMAN_GATE, approvalCode=G01)
- implement (AGENT, 开发版本, outputArtifactType=test_report)
- review_gate (HUMAN_GATE, approvalCode=G05)
- quality (QUALITY_GATE)
- release_gate (HUMAN_GATE, approvalCode=G06)
- end
-```
-
-节点 `config.taskPrompt` 可指定该节点任务指令。工作流校验禁止环，图校验器要求唯一 START、唯一 END、全部节点可达且无环。
-3. `POST /api/v1/workflow-versions/VERSION_ID/validate` 校验通过后，再调用 `/publish` 发布。
-
-### 8.3 创建需求并执行
-
-1. `POST /api/v1/requirements` 创建需求，`rawInput.description` 写入完整验收标准。
-2. `POST /api/v1/requirements/REQUIREMENT_ID/analyze` 启动分析运行：
-
-```json
-{
- "analysisProfile": "standard_prd_analysis",
- "workflowVersionId": "WORKFLOW_VERSION_ID",
- "constraints": {}
-}
-```
-
-3. 记下返回的 `runId`。Outbox 会自动启动 LocalWorkflowStarter，依次执行分析 Agent 和 G01 人工门禁。
-4. 轮询 `GET /api/v1/runs/RUN_ID`，状态变为 `waiting_approval` 后调用 `GET /api/v1/approvals/pending` 获取 G01 的 `id`。
-5. 审批 G01：`POST /api/v1/approvals/APPROVAL_ID/decide`。
-
-```json
-{
- "decision": "approve",
- "comment": "Analysis accepted by local owner"
-}
-```
-
-6. 等待 G05 待审批。此时实现 Agent 已修改隔离工作区，并由 ForgeCore 提交和推送到分支 `forgecore/run/RUN_ID`。
-7. 本地验证推送分支：
-
-```cmd
-git --git-dir .forgecore-data\demo-remote.git rev-parse refs/heads/forgecore/run/RUN_ID
-git clone --branch forgecore/run/RUN_ID --single-branch .forgecore-data\demo-remote.git .forgecore-data\verify-RUN_ID
-cd .forgecore-data\verify-RUN_ID
-npm test
-```
-
-8. 记录测试用例与执行结果：`POST /api/v1/tests/cases`、`POST /api/v1/tests/executions`。
-9. 查询项目默认质量规则：`GET /api/v1/quality/rules?projectId=PROJECT_ID`，找到 `unit-tests` 规则。
-10. 记录质量检查：`POST /api/v1/quality/checks`，`checkCode=npm_test`，`status=passed`，`blocking=true`。
-11. 审批 G05，随后 LocalWorkflowStarter 执行 QUALITY_GATE；有通过的质量检查时决策为 `PASS`。
-12. 等待 G06 待审批，审批 G06 后等待 Run 变为 `completed`。
-
-### 8.4 已验证的需求示例
-
-演示仓库初始只有 `package.json`、`README.md` 与 `src/discount.js` 占位实现。需求描述如下：
-
-- 实现 `applyDiscount(amount, memberLevel)` 纯函数。
-- `amount` 必须是大于等于 0 的有限 number，否则抛出 Error。
-- `memberLevel` 仅支持 regular、silver、gold，其他值抛出 Error。
-- regular：金额达到 100 时减 10，否则不打折。
-- silver：9 折；gold：8 折。
-- 返回保留 2 位小数的 number。
-- 在 `test/discount.test.js` 使用 `node:test` 与 `node:assert/strict` 覆盖正常、边界、舍入与非法输入。
-- `npm test` 必须通过。
-
-DeepSeek Harness 生成并通过 7 个测试用例，推送分支包含 `src/discount.js` 与 `test/discount.test.js`。
-
-### 8.5 端到端验收检查清单
-
-一次需求开发完成后，至少验证：
-
-- `GET /api/v1/runs/RUN_ID` 的 `status=completed`。
-- `GET /api/v1/runs/RUN_ID/nodes` 中分析、实现、人工门禁节点状态为 `succeeded`。
-- `GET /api/v1/runs/RUN_ID/events` 至少有两次 `agent.execution.succeeded`。
-- `GET /api/v1/requirements/REQUIREMENT_ID` 的 `currentVersion.versionNo` 为 2，`prdMarkdown` 非空。
-- `GET /api/v1/artifacts?projectId=PROJECT_ID` 包含 `requirement_prd` 与 `test_report`。
-- 推送分支在 bare 仓库中存在，克隆后 `npm test` 退出码为 0。
-- `GET /api/v1/runs/RUN_ID/quality` 的 `decision=PASS`，`gatePassed=true`。
-- `GET /api/v1/analytics/cost?projectId=PROJECT_ID` 包含 `providerCode=deepseek-harness` 的调用与 token 统计。
-- 本机已验证汇总：2 次 DeepSeek Harness 调用，21056 tokens，7 个 node:test 测试通过，2 个 Artifact，Requirement 版本 2，Run 完成。
-
-## 9. 常见问题排查
-
-### 9.1 DeepSeek Harness 报 MISSING_CREDENTIAL
-
-可能原因：API 进程未继承 `FORGECORE_DEEPSEEK_API_KEY`，或 Agent 凭据绑定的 `secretRef` 错误。检查：
-
-- `POST /api/v1/credential-bindings` 使用 `providerKind=deepseek-harness` 与 `secretRef=env:FORGECORE_DEEPSEEK_API_KEY`。
-- API 启动进程环境变量存在且非空。
-- `FORGECORE_DEEPSEEK_BASE_URL` 指向可用的 OpenAI 兼容网关。
-- 不要打印密钥值，只检查是否存在与长度。
-
-注意：DeepSeek Harness 在部分错误场景下进程退出码仍为 0，因此 ForgeCore 会读取 `final.reason.kind` 并对错误返回非零 Runner 结果。
-
-### 9.2 数据库迁移未执行
-
-Spring Boot 4 使用模块化自动配置，必须保留 `spring-boot-starter-flyway` 依赖。启动日志中应看到 Flyway `Successfully applied 7 migrations` 或 `Schema is up to date`。
-
-### 9.3 长 URI 写请求返回 500
-
-旧实现将长 URI 的幂等 scope 取 SHA-256 后再截取 120 字符，实际 SHA-256 十六进制只有 64 字符。该问题已修复，scope 直接使用 64 字符哈希。
-
-### 9.4 Outbox 事件一直留在 pending
-
-`fc_outbox_event.aggregate_id` 是 varchar，旧实现按 UUID 强转会抛 `Cannot cast java.lang.String to java.util.UUID`。当前实现使用 `UUID.fromString` 解析字符串，并已由 `OutboxDispatcherIntegrationTest` 覆盖。
-
-### 9.5 V004 没有创建向量列
-
-本地 PostgreSQL 无 pgvector 扩展时，V004 会跳过向量列并保留全文索引，这是预期降级。向量检索验收需要带 pgvector 的 PostgreSQL 16 镜像。
-
-### 9.6 前端 Vitest localStorage 报错
-
-Node 26 下 jsdom 与 Node 内置 localStorage 可能冲突。仓库已通过 `frontend/apps/console/src/test/setup.ts` 注入内存 Storage，运行 `pnpm test` 应通过。
-
-### 9.7 登录按钮点击无反应
-
-旧版登录表单未向 `a-form` 绑定 `:model`，Ant Design Vue 不会触发表单校验与 `finish` 事件，点击登录不会发出请求。当前版本已绑定 `:model="form"`，并新增 `LoginView.spec.ts` 验证登录请求与路由跳转。若本地仍出现该现象，请确认前端已重新构建或开发服务器已热更新。
-
-### 9.8 多部分上传返回 500
-
-多部分上传的幂等哈希旧实现存在两处问题：对 64 位 SHA-256 结果错误执行 `substring(0,120)`；以及使用“64 位摘要 + 冒号 + 64 位摘要”共 129 字符，超过 `fc_idempotency_record.request_hash varchar(128)`。当前版本改用单一 64 位 `MultipartIdempotencyService.multipartHash`，并覆盖长 URI 与 64 位摘要长度回归测试。
-
-### 9.9 退出登录后未跳转或出现 401
-
-`POST /api/v1/auth/logout` 成功时返回空响应体。旧版 `apiFetch` 直接调用 `response.json()` 抛错，导致路由跳转被中断；同时清除认证状态后受保护页面会在退出过程中被重新挂载并发出未授权请求。当前版本已让 `apiFetch` 兼容 200/204 空响应，登出逻辑始终清理本地 Token，并在退出期间保持 Shell 挂载直到跳转到 `/login`，浏览器验证无 401 控制台错误。
-
-### 9.10 取消运行后审批仍停留在待处理
-
-取消运行旧实现只更新运行状态，未关闭关联的待处理审批与等待中的节点执行。当前版本在 `RunService` 取消运行时将 `pending`、`escalated`、`information_required` 审批标记为 `cancelled`，并同步结束等待审批/运行中的节点执行；`CoreFlowIntegrationTest` 已覆盖该回归。
-
-### 9.11 冒烟评估提示缺凭据
-
-`AgentEvaluationService` 在 Agent 版本未显式设置 `credentialSecretRef` 时，会先查询全局 `agent_cli` 绑定，再回退到 Agent 所属项目的项目级 `agent_cli` 绑定。旧实现存在 `expires_at ^> now()` 的 SQL 拼写错误，当前已修复为 `expires_at > now()`，并通过真实浏览器完成 DeepSeek Harness 冒烟评估（successRate=1）。
-
-### 9.12 审批通过后运行仍停在待确认或阻塞
-
-本地运行模式早期把工作流控制对象只保存在 `LocalWorkflowStarter` 内存中。API 重启后，审批事件会写入 Outbox 并尝试发送 `ApprovalDecided` 信号，但找不到对应控制对象，信号被静默忽略，运行记录就会停留在 `waiting_approval` 或 `blocked`。
-
-当前版本的处理：
-
-- `SopActivitiesImpl.loadResumeState` 读取运行状态、已执行节点状态与输出，重建恢复上下文。
-- `LocalWorkflowStarter` 在内存中找不到控制对象时会从持久化节点投影恢复，自动跳过已成功/已跳过节点，从中断节点继续。
-- `LocalRunRecovery` 在应用启动完成后恢复没有活跃审批的孤儿运行。
-- `/api/v1/approvals/pending` 过滤已完成、失败、取消和终止运行的陈旧审批，前端“待我确认”红点由真实待办数量驱动，数量归零后自动消失。
-
-排查时先查 `GET /api/v1/runs/RUN_ID` 与 `GET /api/v1/runs/RUN_ID/nodes`，再查 `GET /api/v1/approvals/pending`。如果运行状态为 `running` 且当前节点为 Agent，查看 API 进程是否仍有对应 Codex/DSH 子进程，并检查工作区是否继续产生文件。
-
-### 9.13 Agent CLI 超时诊断
-
-当 Agent 节点执行超过配置的 `timeoutSeconds` 时，节点状态为 `failed`，运行进入 `blocked`，执行尝试状态为 `timeout`。当前版本会把错误码统一为 `CLI_TIMEOUT`，并在节点错误信息中明确写入 `Agent CLI timed out after N seconds`；MCP 认证警告等 stderr 只作为末尾诊断信息保留，不再覆盖真正的超时原因。
-
-大型需求应在流程 Studio 的节点 Inspector 中提高“超时（秒）”，或将任务拆分为多个可验收节点。已经超时的历史节点不会自动重试，需要在运行页确认后恢复或重新发起运行。
-
-## 10. 本地自动化验证结果
-
-### 10.1 后端测试
-
-```cmd
-set JAVA_HOME=D:\sys\jdk21
-set PATH=D:\sys\jdk21\bin;D:\sys\maven\bin;%PATH%
-mvn -s D:\download\forgecore-maven-settings.xml -f backend\pom.xml clean test
-```
-
-默认结果：**53 个测试，0 failures，0 errors，1 skipped**。跳过项是需外部真实 DSH 的可选测试 `DeepSeekHarnessLiveIntegrationTest`。
-
-模块分布：
-
-- `forgecore-domain`：19 个测试，包含条件汇合规则与重试配置校验。
-- `forgecore-cli-runner`：16 个测试，其中 1 个可选真实 DSH 测试默认跳过；覆盖 Codex/DSH 配置、JSONL 解析、结果聚合、错误归一化以及节点网络访问元数据向 CLI 环境的传递。
-- `forgecore-app`：18 个测试，包含迁移与 RLS、核心流程、幂等长路径回归、Outbox 字符串 aggregateId、Temporal 工作流、本地运行恢复与孤儿运行恢复。
-
-启用真实 DSH 可选测试：
+停止：
 
 ```powershell
-$env:FORGECORE_DSH_LIVE_TEST = "true"
-$env:FORGECORE_DEEPSEEK_BASE_URL = "http://127.0.0.1:15721/v1"
-$env:FORGECORE_DEEPSEEK_API_KEY = "replace-from-secure-store"
-cd backend\forgecore-cli-runner
-mvn.cmd -s D:\download\forgecore-maven-settings.xml test -Dtest=DeepSeekHarnessLiveIntegrationTest
+& $pgctl -D $data stop
 ```
 
-本机已验证该测试 1 项通过。
+## 4. 启动后端 API
 
-### 10.2 前端验证
+### 4.1 构建与测试
 
-```cmd
-set PATH=D:\sys\node;%PATH%
-cd frontend\apps\console
-pnpm generate:api
+```powershell
+$env:JAVA_HOME='D:\sys\jdk21'
+$env:Path='D:\sys\jdk21\bin;D:\sys\maven\bin;' + $env:Path
+mvn -f backend/pom.xml test
+mvn -f backend/pom.xml -pl forgecore-app -am package -DskipTests
+```
+
+### 4.2 启动环境变量
+
+```powershell
+$env:FORGECORE_DB_HOST='127.0.0.1'
+$env:FORGECORE_DB_PORT='55432'
+$env:FORGECORE_DB_NAME='forgecore'
+$env:FORGECORE_DB_USER='forgecore_owner'       # 仅本地演示；生产使用非 Owner/非 BYPASSRLS 账号
+$env:FORGECORE_DB_PASSWORD='local'
+$env:FORGECORE_BOOTSTRAP_ORG_CODE='FORGECORE'
+$env:FORGECORE_BOOTSTRAP_ORG_NAME='ForgeCore Local'
+$env:FORGECORE_BOOTSTRAP_USERNAME='admin'
+$env:FORGECORE_BOOTSTRAP_PASSWORD='LocalAdmin123!'
+$env:FORGECORE_DEEPSEEK_BINARY='dsh'
+$env:FORGECORE_DEEPSEEK_BASE_URL='http://127.0.0.1:15721/v1'
+$env:FORGECORE_DEEPSEEK_API_KEY='<从安全来源注入>'
+$env:FORGECORE_GIT_TOKEN='<从安全来源注入>'
+```
+
+禁止把真实密钥写入脚本、仓库、数据库或文档；数据库只保存 SecretRef。
+
+### 4.3 启动与检查
+
+```powershell
+java -jar backend/forgecore-app/target/forgecore-app-0.1.0-SNAPSHOT.jar --spring.profiles.active=local
+Invoke-RestMethod http://127.0.0.1:8080/api/v1/health
+```
+
+预期：`{"status":"UP","service":"forgecore-api"}`。启动日志应显示 Flyway 到 V011。
+
+### 4.4 可选配置
+
+| 变量 | 作用 |
+|---|---|
+| `FORGECORE_EXECUTOR_SANDBOX_MODE` | `process`（默认）或 `docker` |
+| `FORGECORE_EXECUTOR_SANDBOX_IMAGE` | Docker 沙箱镜像，需包含 CLI/Node/Git 等项目工具链 |
+| `FORGECORE_EXECUTOR_SANDBOX_MEMORY` / `CPUS` / `PIDS_LIMIT` | 容器资源限制 |
+| `FORGECORE_EXECUTOR_SANDBOX_SHELL_NETWORK` | Shell 节点容器网络，默认 `none` |
+| `FORGECORE_K8S_WORKSPACE_CLAIM` | `executor.mode=k8s` 时 API 与 Runner 共享的 PVC |
+| `FORGECORE_K8S_REQUIRE_SHARED_WORKSPACE` | 为 true 时 K8s 模式必须配置共享 PVC |
+| `FORGECORE_RUN_SCHEDULES_ENABLED` | 覆盖 Cron 调度开关；local profile 默认开启 |
+
+## 5. 启动前端控制台
+
+```powershell
+$env:Path='D:\sys\node;' + $env:Path
+cd frontend/apps/console
+pnpm install
 pnpm typecheck
 pnpm test
 pnpm build
+pnpm dev --host 127.0.0.1 --port 5173
 ```
 
-结果：类型检查通过，Vitest **10 个测试通过**（覆盖登录提交、空响应 API 兼容、幂等请求头、状态标签与 Markdown 渲染等），Vite 生产构建通过。Vite 对 ant-design-vue 大 chunk 的警告不是构建失败。
+访问 `http://127.0.0.1:5173`。本地演示账号：组织 `FORGECORE`、用户 `admin`、密码 `LocalAdmin123!`。该凭据只用于本机。
 
-### 10.3 端到端真实验证
+## 6. 当前工作流、模板与运行逻辑
 
-本机已执行一次完整需求开发并保存运行事实：
+### 6.1 并行 DAG
 
-- 运行模式：local profile + LocalWorkflowStarter + 文件对象存储 + PostgreSQL 16.16。
-- Agent CLI：DeepSeek Harness `dsh`，通过本地 OpenAI 兼容网关运行 `deepseek-v4.1-flash`。
-- 流程：依次执行 analyze、G01、implement、npm test、G05、quality、G06、end。
-- 分析阶段返回 PRD JSON 并写入 Requirement Version 2。
-- 实现阶段修改 `src/discount.js`、新增 `test/discount.test.js`，提交并推送 `forgecore/run/RUN_ID` 分支。
-- 对推送分支重新克隆执行 `npm test`：7 个测试全部通过。
-- 质量门禁：记录 passing 检查与测试执行后决策为 `PASS`。
-- 用量与治理：2 次 `deepseek-harness` 模型调用，21056 total tokens，审计事件完整。
+流程画布没有显式 `PARALLEL` 节点。任意节点连接多个后继即形成并行分支；Local 和 Temporal 调度器会在前置节点解决后并发启动就绪分支，汇合节点按 `joinRule` 判断：
 
-运行产物位于 `.forgecore-data/`，已被 `.gitignore` 排除，不作为源码提交。
+- `all_success`：所有成功的入边源都满足条件；
+- `none_failed_min_one_success`：至少一个入边被选中。
 
-### 10.4 真实浏览器回归验证
+显式 `PARALLEL/JOIN/LOOP/SUBFLOW/CONDITION/DEPLOY` 当前未实现，发布校验会拒绝。
 
-2026-12-22 使用真实 Chrome（Playwright Core 驱动，非 Mock 浏览器）完成以下验证，页面异常与控制台错误均为 0：
+### 6.2 重试与恢复
 
-- 13 个主要页面巡检：工作台、项目、需求、产物、Agent、SOP、运行、审批、质量、评审、交付、知识库、审计。
-- 登录页真实输入并点击“登录”：`POST /api/v1/auth/login` 返回 200，写入 `forgecore.accessToken` 并跳转 `/dashboard`；退出登录返回 `/login` 且清空本地 Token。
-- 完整需求开发闭环：需求创建 → 浏览器触发需求分析 → DeepSeek Harness 分析 Agent → G01 → 开发 Agent → 分支推送 → 重新克隆执行 `npm test`（7 项通过）→ 记录质量检查 → G05 → QUALITY_GATE → G06 → Run `completed`。
-- Agent 冒烟评估：项目级 DeepSeek Harness 凭据绑定生效，返回 `successRate=1`、1 个评估用例与 Token 用量。
-- 需求版本对比：`v1 → v2` 展示了 `prdMarkdown`、`prdJson` 等字段变化与校验和。
-- 质量豁免：记录阻断失败后报告为 `BLOCK`，在页面申请限时豁免后恢复 `PASS` 且 `waivedFailures` 递增。
-- 运行控制与审批：暂停/恢复、暂停后到达审批、`provide_information` 补充信息重新激活、`reject` 后运行 `blocked`、运行页恢复并生成新审批、`approve` 后运行 `completed`。
-- 取消运行：取消后运行状态为 `cancelled`，审批中心无残留待处理审批。
-- 独立代码评审：`changes_requested`、`rejected`、`approved` 三种结论均可提交并在列表展示。
-- 项目生命周期：暂停后状态为 `paused`，编辑激活后恢复 `active`。
-- 需求附件：上传后附件列表与 API 数量增加，删除后恢复原数量。
-- 本地产物与脚本证据保存于 `.forgecore-data/browser-final-part*-result.json`，该目录被 Git 忽略，不随仓库提交。
+- 节点失败按 `maxAttempts` 重试；仍失败时运行进入 `blocked`。
+- 审批拒绝/要求修改会重置目标节点及其图后代，其他独立分支保留。
+- 运行阻塞或失败后，在“运行记录”点击“从此节点重跑”，或调用：
 
-## 11. 本地产物清理
+```http
+POST /api/v1/runs/{runId}/retry
+Idempotency-Key: <UUID>
 
-停止 API 与 PostgreSQL 后，可清理本地演示数据：
-
-```cmd
-.forgecore-data\local-pg\pgsql\bin\pg_ctl.exe -D .forgecore-data\local-pg\data stop
-rmdir /s /q .forgecore-data
+{"fromNodeKey":"flaky","cascade":true}
 ```
 
-重新执行前需重新初始化或解压 PostgreSQL，并重新创建本地 bare 仓库与测试数据库。不要删除共享的 Maven、JDK、Node 或 DeepSeek Harness 安装。
+重跑复用同一运行工作区和快照，已成功且不在目标子树内的节点不会重复执行。
 
-## 12. 相关文档
+### 6.3 流程模板
 
-- 实施状态：`docs/implementation/Implementation_Status.md`
-- 完成度审计：`docs/implementation/Completion_Audit.md`
-- 技术设计：`docs/design/ForgeCore_Detailed_Technical_Design_v1.2.md`
-- OpenAPI：`docs/reference/api/openapi.v1.5.0.json`
-- 文档地图：`docs/README.md`
-- 系统使用手册：`docs/operations/System_User_Manual.md`
+- “流程模板库”展示内置/组织/项目模板；模板版本发布后不可变。
+- 模板预检会检查图校验、Agent 蓝图、工具定义、项目仓库、CLI 凭据和模型配置。
+- 支持导出 JSON、导入 JSON、从流程版本“存为模板”和按模板版本实例化。
+- 模板实例会生成新的 `workflow_definition + published workflow_version`，不会修改模板或历史运行。
 
-## 12. LoopForge 本地工作台与本机 Git 补充
+### 6.4 定时计划
 
-- Flyway 迁移已扩展到 V008，新增会话表、本地仓库字段与需求会话关联。
-- 本地 Git 绑定使用 `POST /api/v1/projects/{projectId}/repositories` 的 `provider=local`、`localPath`、`initializeLocal`、`defaultBranch` 字段；运行完成后由 ForgeCore 提交并 ff-only 更新本地默认分支。
-- 对话工作台使用 `/api/v1/assistant/capabilities`、`/api/v1/assistant/conversations`、`/{id}/messages`、`/{id}/create-task` 与 `/{id}/run`。
-- `POST /api/v1/workflows/from-template` 可按 `LOCAL-01` 创建并发布“需求分析 Agent → 编码实现 Agent → 运行测试 → 完成”的本地交付流程。
-- 节点配置 `networkAccess=true` 会在 Codex CLI 命令中加入 `sandbox_workspace_write.network_access=true`，用于 `npm install`、本地静态服务和真实浏览器 E2E；`LOCAL-01` 的分析/编码节点默认开启。
+- “定时计划”页面可创建 5/6 位 Cron 计划、启停、立即触发和删除。
+- 计划绑定已发布流程版本；`RunSchedulePoller` 领取到期计划、推进 `next_run_at` 并写入 `RunCreated` Outbox。
+- 本地 profile 默认启用调度器；历史运行不受计划停用/删除影响。
+
+### 6.5 执行隔离与预算
+
+- `process` 模式会清理子进程环境变量，仅保留系统必需变量和 Agent 显式注入的 SecretRef。
+- `docker` 模式以只读根文件系统、`cap-drop=ALL`、`no-new-privileges`、CPU/内存/PID 限制、独立挂载和默认无网络运行 CLI/脚本。
+- Agent 执行结果若超过节点或 Agent 版本 Token/费用预算，节点会失败且不会提交 Git 或创建产物。
+- K8s Runner 通过共享 PVC + `subPath` 看到与 API 同一工作区，并在独立 HOME/临时盘运行。
+
+## 7. 当前可手工验证的最小闭环
+
+1. 登录后进入“项目与本地 Git”，创建项目并绑定一个本地 Git 工作仓库。
+2. 在“流程模板库”打开 `LOCAL-01`，确认预检通过，实例化一个流程。
+3. 在“流程编排”打开流程，确认画布、节点配置、保存草稿、发布版本和“存为模板”。
+4. 在“运行记录”创建运行：
+   - 并行验证：两个测试节点各执行一个耗时命令，观察总耗时低于串行和；
+   - 重跑验证：让首节点第一次失败，运行变为阻塞后点击“从此节点重跑”。
+5. 在“定时计划”创建 Cron 计划，点击“立即触发”，到运行记录查看新运行。
+6. 在“待我确认”处理人工审批，在质量/评审/交付/产物品中心检查对应证据。
+
+## 8. API 认证与写请求约定
+
+```http
+POST /api/v1/auth/login
+Content-Type: application/json
+
+{"organizationCode":"FORGECORE","username":"admin","password":"LocalAdmin123!"}
+```
+
+后续请求使用 `Authorization: Bearer <accessToken>`。所有非认证、非 Webhook 的 JSON 写请求必须带 `Idempotency-Key`；上传接口使用 multipart 幂等摘要。完整路径见 `docs/reference/api/openapi.v1.5.0.json`。
+
+## 9. 常见问题
+
+### 9.1 健康检查失败
+
+检查 PostgreSQL 是否监听、`FORGECORE_DB_*` 是否正确、端口 8080 是否被占用，以及启动日志中的 Flyway/Hikari 错误。
+
+### 9.2 运行一直 queued
+
+本地 profile 应启用 `forgecore.outbox.enabled=true` 和 `forgecore.local-runtime.enabled=true`。检查 `fc_outbox_event` 是否有 `failed` 事件；定时计划触发时还应检查 `forgecore.run-schedules.enabled`。
+
+### 9.3 运行 blocked 或 failed
+
+打开运行详情查看节点错误、输出和事件时间线。修复外部命令/凭据后，使用“从此节点重跑”，不要让旧审批或旧进度被当成新结果。
+
+### 9.4 DeepSeek Harness 缺凭据
+
+确认启动 API 的进程存在 `FORGECORE_DEEPSEEK_API_KEY`，项目凭据绑定指向 `env:FORGECORE_DEEPSEEK_API_KEY` 等 SecretRef，且 `dsh` 在执行器 PATH 中。DeepSeek Harness 个别错误进程退出码可能为 0，Runner 会解析 `final.reason` 并归一化失败。
+
+### 9.5 模板预检未通过
+
+按预检阻断项处理：图含未实现节点、Agent 角色蓝图缺失、工具未配置、项目不存在等。模型/凭据/无仓库通常是提醒，但是否能执行仍取决于运行环境。
+
+### 9.6 Docker 沙箱不可用
+
+确认本机已安装 Docker、`FORGECORE_EXECUTOR_SANDBOX_IMAGE` 含对应 CLI/Node/Git 工具链，并检查容器网络策略。没有 Docker 时保持 `process` 模式仅用于本地开发。
+
+### 9.7 K8s Runner 无法看到工作区
+
+设置共享 PVC，保证 API 的 `workspace-root` 挂载在 PVC 上，并设置 `FORGECORE_K8S_WORKSPACE_CLAIM`；生产建议同时设置 `FORGECORE_K8S_REQUIRE_SHARED_WORKSPACE=true`。
+
+### 9.8 数据库迁移停在旧版本
+
+确认 Flyway 扫描 `classpath:db/migration`，当前应到 V011。不要绕过 Flyway 手工改表后再启动新版本。
+
+## 10. 本地回归命令
+
+```powershell
+# 后端全量
+mvn -f backend/pom.xml test
+
+# 前端
+cd frontend/apps/console
+pnpm test
+pnpm typecheck
+pnpm build
+```
+
+最近一次本地证据：后端 65 tests（0 failures/errors，1 optional skip）、前端 19 tests、typecheck/build 通过；真实 API/Git/Node 运行与 Chrome 巡检结果位于 `.forgecore-data/runtime-optimization-result.json` 和 `.forgecore-data/runtime-ui-result.json`。

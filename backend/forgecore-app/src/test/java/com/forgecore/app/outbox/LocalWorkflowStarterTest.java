@@ -13,6 +13,8 @@ import com.forgecore.app.workflow.temporal.SopActivitiesImpl;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class LocalWorkflowStarterTest {
@@ -50,4 +52,41 @@ class LocalWorkflowStarterTest {
       starter.shutdown();
     }
   }
-}
+  @Test
+  void executesIndependentBranchesConcurrentlyAndJoinsBeforeContinuing() throws Exception {
+    SopActivitiesImpl activities = mock(SopActivitiesImpl.class);
+    LocalWorkflowStarter starter = new LocalWorkflowStarter(activities);
+    UUID org = UUID.randomUUID(), run = UUID.randomUUID();
+    var start = new SopActivities.NodeTask(org, run, "start", "start", null, Map.of());
+    var left = new SopActivities.NodeTask(org, run, "left", "test", null, Map.of());
+    var right = new SopActivities.NodeTask(org, run, "right", "test", null, Map.of());
+    var join = new SopActivities.NodeTask(org, run, "join", "test", null, Map.of());
+    var end = new SopActivities.NodeTask(org, run, "end", "end", null, Map.of());
+    when(activities.loadResumeState(org, run)).thenReturn(new SopActivitiesImpl.ResumeState("running", Map.of(), Map.of()));
+    when(activities.loadRunSnapshot(org, run)).thenReturn(new SopActivities.WorkflowSnapshot(org, run,
+        List.of(start, left, right, join, end),
+        List.of(
+            new SopActivities.Edge("start", "left", null),
+            new SopActivities.Edge("start", "right", null),
+            new SopActivities.Edge("left", "join", null),
+            new SopActivities.Edge("right", "join", null),
+            new SopActivities.Edge("join", "end", null))));
+    CountDownLatch bothStarted = new CountDownLatch(2);
+    when(activities.executeNode(eq(org), any())).thenAnswer(invocation -> {
+      SopActivities.NodeTask task = invocation.getArgument(1);
+      if ("left".equals(task.key()) || "right".equals(task.key())) {
+        bothStarted.countDown();
+        if (!bothStarted.await(3, TimeUnit.SECONDS)) throw new AssertionError("branches were not scheduled concurrently");
+      }
+      return new SopActivities.NodeResult(task.key(), "succeeded", Map.of("summary", task.key()));
+    });
+    try {
+      starter.startRun(org, run, UUID.randomUUID(), Map.of());
+      verify(activities, timeout(5000)).updateRunStatus(org, run, "completed", null);
+      verify(activities).executeNode(org, left);
+      verify(activities).executeNode(org, right);
+      verify(activities).executeNode(org, join);
+    } finally {
+      starter.shutdown();
+    }
+  }}

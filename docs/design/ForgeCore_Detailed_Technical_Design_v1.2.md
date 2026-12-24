@@ -1,5 +1,7 @@
 # ForgeCore 技术架构设计与开发实施说明书
 
+> **基线说明**：本文记录架构决策、目标边界和分阶段 WBS，包含规划中或暂缓能力，不是当前实现清单。当前代码契约以 `docs/reference/api/openapi.v1.5.0.json`、`backend/forgecore-app/src/main/resources/db/migration/V001`–`V011` 和 `docs/implementation/Implementation_Status.md` 为准。当前并行能力由 DAG 多出边调度实现，未实现的显式循环/子流程/控制节点会被校验拒绝；个人 Runner、OIDC、完整技能/MCP 目录等仍为后续边界。
+
 | 项目 | 内容 |
 |---|---|
 | 文档编号 | FC-TAD-002 |

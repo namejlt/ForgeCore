@@ -1,7 +1,9 @@
 # LoopForge 架构分析与 ForgeCore 对齐设计
 
-**日期**：2026-12-22  
-**参考源码**：`D:\code\github\Tencent\LoopForge`  
+> **历史分析说明**：本文是 2026-12-22 的 LoopForge 对齐背景与交互设计分析，部分“本次落地”和“后续方向”描述已随 2026-12-24 实现变化。当前功能与契约以 `docs/implementation/Implementation_Status.md`、`docs/README.md` 和 OpenAPI/Flyway 为准。
+
+**日期**：2026-12-22
+**参考源码**：`D:\code\github\Tencent\LoopForge`
 **目标**：以 LoopForge 的工作台、流程画布、任务编排和真实 CLI 执行链路为参照，将 ForgeCore 从“治理与审批平台”补齐为可在本地真实交付项目的 AI Agent 研发工作台。
 
 ## 1. 结论先行
@@ -165,16 +167,16 @@ LoopForge 在 `internal/runtime` 中为 Codex、DeepSeek Harness 等提供独立
 5. 测试/构建节点执行真实命令；Git 节点提交到运行分支并 ff-only 更新本地默认分支；质量/测试证据写入运行结果。
 6. 运行详情展示节点、输出、错误、Git 信息和事件；运行完成后可在本地仓库独立验证项目与提交。
 
-## 8. 边界与后续方向
+## 8. 当前实现边界（2026-12-24 更新）
 
-本次对齐优先完成“本地可真实跑通”的主链路，以下能力保留扩展边界，不伪装成已完成：
+LoopForge 对齐分析中提出的本地对话工作台、画布、本地 Git、真实 CLI、审批返工、并行 DAG、模板目录与定时计划已完成本地闭环验证。当前边界为：
 
-- 多节点并行执行、复杂循环、子流程递归和大规模分布式调度仍以 DAG + 顺序/条件执行为主。
-- Docker/native sandbox 的统一隔离策略目前以本地进程和独立 HOME/工作区为基线，生产隔离需按部署环境扩展。
-- 远程 GitLab/GitHub 的 MR/PR 与 pipeline 仍走 ForgeCore 既有交付/门禁能力；本地 Git 主要覆盖本地开发与验收闭环。
-- 运行恢复目前聚焦本地执行器可恢复的审批/返工/阻塞状态；跨机器租约和 checkpoint 可继续参照 LoopForge 的 runner/lease 设计演进。
-- OpenAPI、运行手册和实现状态需随新增 assistant、from-template、local repository 接口同步更新。
-
+- DAG 多出边并行分支、条件汇合、节点重试和按节点级联重跑已实现；显式 `PARALLEL/JOIN/LOOP/SUBFLOW/CONDITION/DEPLOY` 节点类型未开放，发布校验会拒绝。
+- 本地 `process` 模式执行环境已白名单化；Docker 沙箱层已实现并通过参数/路径测试，但开发机无 Docker，需目标环境实机验收。
+- K8s Runner 已支持共享 PVC 工作区、独立 HOME/临时盘和资源配置；真实集群验收仍待 staging。
+- 个人/共享出站 Runner 守护进程尚未实现；当前不宣称支持个人机 Runner。
+- 复杂循环、子流程递归、技能/MCP 服务器完整目录、Agent 演化/市场等继续延期，不作为当前已完成能力。
+- 当前实现与 API 契约以 `docs/implementation/Implementation_Status.md`、OpenAPI V1.5 和 Flyway V001–V011 为准。
 ## 9. 参考源码索引
 
 - LoopForge 视觉规范：`design.md`

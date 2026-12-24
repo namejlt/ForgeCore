@@ -6,5 +6,6 @@ public interface WorkflowStarter {
   void signalApproval(UUID organizationId, UUID runId, UUID approvalId, String decision, String feedbackTargetNodeKey, String feedback);
   void pause(UUID organizationId, UUID runId);
   void resume(UUID organizationId, UUID runId);
+  default void retry(UUID organizationId, UUID runId, String fromNodeKey) { resume(organizationId, runId); }
   void cancel(UUID organizationId, UUID runId);
 }

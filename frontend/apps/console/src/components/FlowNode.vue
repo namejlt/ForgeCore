@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { statusLabel } from '../utils/labels'
 import { Handle, Position } from '@xyflow/vue'
 import AppIcon from './AppIcon.vue'
 
@@ -8,15 +9,11 @@ interface FlowNodeData { label?: string; subtitle?: string; nodeType?: string; t
 const props = defineProps<{ id: string; data: FlowNodeData; selected?: boolean }>()
 
 const kind = computed(() => String(props.data.nodeType || 'AGENT').toLowerCase())
-const statusLabels: Record<string, string> = {
-  pending: '待执行', running: '运行中', succeeded: '已完成', failed: '失败', skipped: '已跳过',
-  waiting_approval: '待确认', cancelled: '已取消', blocked: '已阻塞', ready: '就绪',
-}
 const iconMap: Record<string, string> = {
   agent: 'bot', human_gate: 'hand', quality_gate: 'shield', test: 'test', build: 'layers',
   script: 'terminal', git: 'git', start: 'play', end: 'check', condition: 'branch',
 }
-const status = computed(() => props.data.status ? (statusLabels[props.data.status] ?? props.data.status) : '')
+const status = computed(() => props.data.status ? statusLabel(props.data.status, 'node') : '')
 const icon = computed(() => iconMap[kind.value] ?? 'bot')
 const initials = computed(() => String(props.data.label || '?').trim().slice(0, 1).toUpperCase())
 const showTarget = computed(() => kind.value !== 'start')

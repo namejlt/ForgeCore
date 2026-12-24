@@ -35,6 +35,9 @@ forgecore:
     task-queue: ${TEMPORAL_TASK_QUEUE:forgecore-sop}
     client-enabled: ${FORGECORE_TEMPORAL_CLIENT_ENABLED:false}
     worker-enabled: ${FORGECORE_TEMPORAL_WORKER_ENABLED:false}
+  run-schedules:
+    enabled: ${FORGECORE_RUN_SCHEDULES_ENABLED:false}
+    poll-ms: ${FORGECORE_RUN_SCHEDULES_POLL_MS:15000}
   outbox:
     enabled: ${FORGECORE_OUTBOX_ENABLED:false}
     batch-size: 20
@@ -48,6 +51,13 @@ forgecore:
     deepseek-binary: ${FORGECORE_DEEPSEEK_BINARY:dsh}
     deepseek-base-url: ${FORGECORE_DEEPSEEK_BASE_URL:}
     workspace-root: ${FORGECORE_WORKSPACE_ROOT:./.forgecore-data/workspaces}
+    sandbox-mode: ${FORGECORE_EXECUTOR_SANDBOX_MODE:process}
+    sandbox-image: ${FORGECORE_EXECUTOR_SANDBOX_IMAGE:}
+    sandbox-user: ${FORGECORE_EXECUTOR_SANDBOX_USER:}
+    sandbox-memory: ${FORGECORE_EXECUTOR_SANDBOX_MEMORY:4g}
+    sandbox-cpus: ${FORGECORE_EXECUTOR_SANDBOX_CPUS:2}
+    sandbox-pids-limit: ${FORGECORE_EXECUTOR_SANDBOX_PIDS_LIMIT:512}
+    sandbox-shell-network: ${FORGECORE_EXECUTOR_SANDBOX_SHELL_NETWORK:none}
     k8s:
       namespace: ${FORGECORE_K8S_NAMESPACE:forgecore}
       api-server: ${FORGECORE_K8S_API_SERVER:https://kubernetes.default.svc}
@@ -55,6 +65,12 @@ forgecore:
       ca-file: ${FORGECORE_K8S_CA_FILE:/var/run/secrets/kubernetes.io/serviceaccount/ca.crt}
       runner-image: ${FORGECORE_RUNNER_IMAGE:}
       secret-name: ${FORGECORE_RUNNER_SECRET_NAME:}
+      workspace-claim: ${FORGECORE_K8S_WORKSPACE_CLAIM:}
+      require-shared-workspace: ${FORGECORE_K8S_REQUIRE_SHARED_WORKSPACE:false}
+      cpu-request: ${FORGECORE_RUNNER_CPU_REQUEST:500m}
+      memory-request: ${FORGECORE_RUNNER_MEMORY_REQUEST:1Gi}
+      cpu-limit: ${FORGECORE_RUNNER_CPU_LIMIT:2}
+      memory-limit: ${FORGECORE_RUNNER_MEMORY_LIMIT:4Gi}
       poll-ms: 2000
   object-storage:
     type: ${FORGECORE_OBJECT_STORAGE_TYPE:filesystem}

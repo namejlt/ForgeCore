@@ -118,8 +118,21 @@ public class AgentExecutionService {
       result = new RunnerResult(1, false, null, "", List.of(), Map.of(), ex.getMessage());
     }
 
+    Map<String,Object> usage = result.usage() == null ? Map.of() : result.usage();
+    long inputTokens = longValue(usage.get("input_tokens"), 0);
+    long outputTokens = longValue(usage.get("output_tokens"), 0);
+    long totalTokens = inputTokens + outputTokens;
+    BigDecimal costAmount = decimal(firstNonNull(usage.get("cost_amount"), usage.get("cost_usd")));
     boolean outputValid = true;
     String outputValidationError = null;
+    if (!result.timedOut() && ctx.tokenBudget() > 0 && totalTokens > ctx.tokenBudget()) {
+      outputValid = false;
+      outputValidationError = "Agent token budget exceeded: used " + totalTokens + " tokens, budget " + ctx.tokenBudget();
+    }
+    if (!result.timedOut() && ctx.costBudget().signum() > 0 && costAmount.compareTo(ctx.costBudget()) > 0) {
+      outputValid = false;
+      outputValidationError = "Agent cost budget exceeded: used " + costAmount + ", budget " + ctx.costBudget();
+    }
     if (!result.timedOut() && !ctx.outputSchema().isEmpty()) {
       try {
         Object parsedOutput = json.readValue(result.summary() == null ? "" : result.summary(), Object.class);
@@ -201,9 +214,7 @@ public class AgentExecutionService {
     final String finalErrorCode = finalSuccess ? null : finalResult.timedOut() ? "CLI_TIMEOUT" : "CLI_EXECUTION_FAILED";
     return db.inTenant(org, jdbc -> {
       String status = finalSuccess ? "succeeded" : finalResult.timedOut() ? "timeout" : "failed";
-      long inputTokens = longValue(finalResult.usage().get("input_tokens"), 0);
-      long outputTokens = longValue(finalResult.usage().get("output_tokens"), 0);
-      BigDecimal costAmount = decimal(firstNonNull(finalResult.usage().get("cost_amount"), finalResult.usage().get("cost_usd")));
+
       jdbc.update("UPDATE forgecore.fc_execution_attempt SET status = ?, output_summary = ?::jsonb, error_code = ?, error_message = ?, input_tokens = ?, output_tokens = ?, total_cost = ?, completed_at = now() WHERE id = ?",
           status, write(finalOutput), finalErrorCode, finalSuccess ? null : finalFailure, inputTokens, outputTokens, costAmount, ctx.attemptId());
       jdbc.update("UPDATE forgecore.fc_node_execution SET status = ?, output_snapshot = ?::jsonb, error_code = ?, error_message = ?, completed_at = now(), updated_at = now() WHERE id = ?",
@@ -367,7 +378,7 @@ public class AgentExecutionService {
   private ExecutionContext loadContext(UUID org, SopActivities.NodeTask task) {
     return db.inTenant(org, jdbc -> {
       Map<String,Object> run = jdbc.queryForMap("SELECT project_id, requirement_id, input_snapshot::text AS input_snapshot, started_by FROM forgecore.fc_workflow_run WHERE organization_id = ? AND id = ?", org, task.runId());
-      Map<String,Object> version = jdbc.queryForMap("SELECT executor_type, system_prompt, execution_config::text AS execution_config, model_config_id, output_schema::text AS output_schema, tool_allowlist::text AS tool_allowlist FROM forgecore.fc_agent_version WHERE organization_id = ? AND id = ?", org, task.agentVersionId());
+      Map<String,Object> version = jdbc.queryForMap("SELECT executor_type, system_prompt, execution_config::text AS execution_config, model_config_id, output_schema::text AS output_schema, tool_allowlist::text AS tool_allowlist, budget_config::text AS budget_config FROM forgecore.fc_agent_version WHERE organization_id = ? AND id = ?", org, task.agentVersionId());
       Map<String,Object> executionConfig = readMap(String.valueOf(version.getOrDefault("execution_config", "{}")));
       String cliKind = normalizeCliKind(stringValue(executionConfig.getOrDefault("cliKind", "codex")));
       String modelCode = null;
@@ -385,6 +396,9 @@ public class AgentExecutionService {
       UUID actor = asUuid(run.get("started_by"));
       String requirementContext = loadRequirementContext(jdbc, org, requirementId);
       String previousOutputs = loadPreviousNodeOutputs(jdbc, org, task.runId(), task.key());
+      Map<String,Object> budgetConfig = readMap(String.valueOf(version.getOrDefault("budget_config", "{}")));
+      long tokenBudget = longValue(task.config().get("maxTokens"), longValue(budgetConfig.get("maxTokens"), 0));
+      BigDecimal costBudget = decimal(firstNonNull(task.config().get("maxCost"), firstNonNull(budgetConfig.get("maxCostUsd"), budgetConfig.get("maxCost"))));
       String secretRef = resolveSecretRef(jdbc, org, projectId, actor, cliKind);
       UUID nodeExecutionId = UUID.randomUUID();
       jdbc.update("INSERT INTO forgecore.fc_node_execution(id, organization_id, run_id, node_key, node_type, iteration_no, status, input_snapshot, started_at) VALUES (?, ?, ?, ?, 'agent', 0, 'running', ?::jsonb, now()) ON CONFLICT (run_id, node_key, iteration_no) DO UPDATE SET status = 'running', started_at = COALESCE(forgecore.fc_node_execution.started_at, now()), updated_at = now()",
@@ -410,7 +424,9 @@ public class AgentExecutionService {
           readStringList(String.valueOf(version.getOrDefault("tool_allowlist", "[]"))),
           projectContext,
           requirementContext,
-          previousOutputs);
+          previousOutputs,
+          tokenBudget,
+          costBudget);
     });
   }
 
@@ -736,7 +752,9 @@ public class AgentExecutionService {
       List<String> toolAllowlist,
       String projectContext,
       String requirementContext,
-      String previousOutputs
+      String previousOutputs,
+      long tokenBudget,
+      BigDecimal costBudget
   ) {}
   private record CommandContext(
       UUID projectId,

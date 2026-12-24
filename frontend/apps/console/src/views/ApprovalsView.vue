@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import MarkdownContent from '../components/MarkdownContent.vue'
 import { apiBlob, apiFetch } from '../services/api'
+import { actionLabel as translateAction, actorTypeLabel, artifactTypeLabel, decisionLabel, statusLabel } from '../utils/labels'
 import { useApprovalStore } from '../stores/approvals'
 
 interface ApprovalRow {
@@ -55,30 +56,15 @@ const decisionForm = reactive({
 const information = reactive({ response: '' })
 const artifactPreview = reactive({ id: '', name: '', loading: false, error: '', text: '', contentType: '' })
 
-const approvalStatusLabels: Record<string, string> = {
-  pending: '待处理', escalated: '已升级', information_required: '待补充信息', approved: '已通过', rejected: '已拒绝',
-  changes_requested: '需修改', cancelled: '已取消', expired: '已过期',
-}
 const approvalTypeLabels: Record<string, string> = {
   business: '业务确认', prd: 'PRD 评审', prototype: '原型确认', ui: 'UI 确认', architecture: '架构评审',
   quality: '质量门禁', release: '发布确认', exception: '异常处理',
-}
-const runStatusLabels: Record<string, string> = {
-  created: '已创建', queued: '排队中', running: '运行中', waiting_approval: '待确认', paused: '已暂停',
-  blocked: '已阻塞', failed: '失败', completed: '已完成', cancelled: '已取消', terminated: '已终止',
-}
-const nodeStatusLabels: Record<string, string> = {
-  pending: '待执行', ready: '就绪', running: '运行中', waiting_approval: '待确认', succeeded: '已完成', failed: '失败',
-  skipped: '已跳过', cancelled: '已取消', blocked: '已阻塞',
 }
 const nodeTypeLabels: Record<string, string> = {
   start: '开始', end: '结束', agent: 'Agent', human_gate: '人工确认', quality_gate: '质量门禁', test: '测试',
   build: '构建', script: '脚本', git: 'Git', command: '命令',
 }
-const decisionLabels: Record<string, string> = {
-  approve: '通过', approve_with_changes: '修改后通过', request_changes: '退回修改', provide_information: '要求补充信息',
-  escalate: '升级审批', reject: '拒绝', cancel: '取消',
-}
+const decisionValues = ['approve', 'approve_with_changes', 'request_changes', 'provide_information', 'escalate', 'reject', 'cancel']
 
 const selectedRow = computed(() => rows.value.find((row) => row.id === selectedId.value) ?? null)
 const currentApproval = computed(() => detail.value?.approval ?? null)
@@ -265,7 +251,7 @@ async function decide() {
   }
   try {
     await apiFetch('/api/v1/approvals/' + currentApproval.value.id + '/decide', { method: 'POST', body: JSON.stringify(body) })
-    notice.value = '审批动作已记录：' + (decisionLabels[decisionForm.decision] ?? decisionForm.decision)
+    notice.value = '审批动作已记录：' + decisionLabel(decisionForm.decision)
     await load()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '提交审批失败'
@@ -293,9 +279,9 @@ async function provideInformation() {
   }
 }
 
-function approvalStatusLabel(status?: string) { return approvalStatusLabels[status ?? ''] ?? status ?? '未知' }
-function runStatusLabel(status?: string) { return runStatusLabels[status ?? ''] ?? status ?? '未知' }
-function nodeStatusLabel(status?: string) { return nodeStatusLabels[status ?? ''] ?? status ?? '未知' }
+function approvalStatusLabel(status?: string) { return statusLabel(status, 'approval') }
+function runStatusLabel(status?: string) { return statusLabel(status, 'run') }
+function nodeStatusLabel(status?: string) { return statusLabel(status, 'node') }
 function nodeTypeLabel(type?: string) { return nodeTypeLabels[(type ?? '').toLowerCase()] ?? type ?? '节点' }
 function formatTime(value?: string) {
   if (!value) return '—'
@@ -304,7 +290,11 @@ function formatTime(value?: string) {
 }
 function historyText(event: HistoryRow) {
   const meta = event.metadata ?? {}
-  return meta.summary || meta.comment || meta.decision || meta.status || event.action
+  if (typeof meta.summary === 'string' && meta.summary) return meta.summary
+  if (typeof meta.comment === 'string' && meta.comment) return meta.comment
+  if (typeof meta.decision === 'string' && meta.decision) return decisionLabel(meta.decision)
+  if (typeof meta.status === 'string' && meta.status) return statusLabel(meta.status, 'approval')
+  return translateAction(event.action)
 }
 </script>
 
@@ -375,7 +365,7 @@ function historyText(event: HistoryRow) {
           <div class="approval-detail-scroll">
             <div class="approval-stat-grid">
               <div class="approval-stat"><small>运行状态</small><b><span class="fc-status" :class="detail.run.status">{{ runStatusLabel(detail.run.status) }}</span></b><span>当前节点 {{ detail.run.currentNodeKey || '—' }}</span></div>
-              <div class="approval-stat"><small>流程版本</small><b>{{ detail.workflow?.name || '未关联流程' }}</b><span>v{{ detail.workflow?.versionNo ?? '—' }} · {{ detail.workflow?.versionStatus || '—' }}</span></div>
+              <div class="approval-stat"><small>流程版本</small><b>{{ detail.workflow?.name || '未关联流程' }}</b><span>v{{ detail.workflow?.versionNo ?? '—' }} · {{ detail.workflow?.versionStatus ? statusLabel(detail.workflow.versionStatus) : '—' }}</span></div>
               <div class="approval-stat"><small>审批类型</small><b>{{ approvalTypeLabels[currentApproval.approvalType] ?? currentApproval.approvalType }}</b><span>{{ currentApproval.approvalCode }} · 人工门禁</span></div>
               <div class="approval-stat"><small>消耗</small><b>{{ detail.run.totalTokens ?? 0 }} tokens</b><span>开始 {{ formatTime(detail.run.startedAt || detail.run.createdAt) }}</span></div>
             </div>
@@ -428,7 +418,7 @@ function historyText(event: HistoryRow) {
                 <div class="approval-artifact-list">
                   <button v-for="artifact in detail.artifacts" :key="artifact.id" class="approval-artifact-item" :class="{ active: artifact.id === artifactPreview.id, disabled: !isTextArtifact(artifact) }" :disabled="!isTextArtifact(artifact)" @click="previewArtifact(artifact)">
                     <AppIcon name="artifact" :size="15" />
-                    <span><b>{{ artifact.name }}</b><small>{{ artifact.artifactType }} · v{{ artifact.versionNo ?? 1 }} · {{ artifact.sourceNodeKey || '运行产物' }}</small></span>
+                    <span><b>{{ artifact.name }}</b><small>{{ artifactTypeLabel(artifact.artifactType) }} · v{{ artifact.versionNo ?? 1 }} · {{ artifact.sourceNodeKey || '运行产物' }}</small></span>
                     <AppIcon name="chevronRight" :size="14" />
                   </button>
                 </div>
@@ -448,7 +438,7 @@ function historyText(event: HistoryRow) {
               <div class="approval-history">
                 <div v-for="event in detail.history" :key="event.id" class="approval-history-item">
                   <span class="approval-history-dot" />
-                  <div><b>{{ event.action }}</b><small>{{ formatTime(event.occurredAt) }} · {{ event.actorType || 'system' }}</small><p>{{ historyText(event) }}</p></div>
+                  <div><b>{{ translateAction(event.action) }}</b><small>{{ formatTime(event.occurredAt) }} · {{ actorTypeLabel(event.actorType) }}</small><p>{{ historyText(event) }}</p></div>
                 </div>
               </div>
             </section>
@@ -470,7 +460,7 @@ function historyText(event: HistoryRow) {
                 </div>
               </div>
               <div class="approval-decision-grid">
-                <label class="approval-field"><span>审批动作</span><select v-model="decisionForm.decision" class="fc-select"><option v-for="(label, value) in decisionLabels" :key="value" :value="value">{{ label }}</option></select></label>
+                <label class="approval-field"><span>审批动作</span><select v-model="decisionForm.decision" class="fc-select"><option v-for="value in decisionValues" :key="value" :value="value">{{ decisionLabel(value) }}</option></select></label>
                 <label v-if="decisionForm.decision === 'approve_with_changes'" class="approval-field"><span>修改后通过的产物</span><select v-model="decisionForm.artifactVersionId" class="fc-select"><option value="">选择产物</option><option v-for="artifact in detail.artifacts" :key="artifact.id" :value="artifact.id">{{ artifact.name }} · v{{ artifact.versionNo ?? 1 }}</option></select></label>
                 <label v-if="decisionForm.decision === 'request_changes'" class="approval-field"><span>退回到节点</span><select v-model="decisionForm.feedbackTargetNodeKey" class="fc-select"><option value="">选择上游节点</option><option v-for="node in feedbackTargets" :key="node.key" :value="node.key">{{ node.name }}（{{ nodeStatusLabel(node.status) }}）</option></select></label>
                 <label v-if="decisionForm.decision === 'escalate'" class="approval-field"><span>升级给用户 ID</span><input v-model="decisionForm.targetApproverUserId" class="approval-input" placeholder="项目成员用户 ID" /></label>
@@ -480,7 +470,7 @@ function historyText(event: HistoryRow) {
                 <label class="approval-field wide"><span>审批意见</span><textarea v-model="decisionForm.comment" class="native-textarea" rows="3" placeholder="写下你的判断依据或补充说明" /></label>
               </div>
               <div class="approval-decision-actions">
-                <small>当前选择：{{ decisionLabels[decisionForm.decision] }}。提交后会写入审批历史与运行事件。</small>
+                <small>当前选择：{{ decisionLabel(decisionForm.decision) }}。提交后会写入审批历史与运行事件。</small>
                 <button class="fc-btn primary" :disabled="busy" @click="decide"><AppIcon name="approval" :size="14" />提交审批决策</button>
               </div>
             </template>

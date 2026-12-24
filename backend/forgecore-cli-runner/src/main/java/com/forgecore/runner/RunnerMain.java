@@ -13,15 +13,22 @@ public final class RunnerMain {
  RunnerTask task = json.readValue(raw, RunnerTask.class);
  String providerKind = normalizeProvider(task.provider());
  if (!Set.of("codex", "deepseek-harness").contains(providerKind)) throw new IllegalArgumentException("Unsupported Agent CLI provider: " + task.provider());
- Path workspace = Path.of(task.workspacePath()).toAbsolutePath().normalize();
+ String overrideWorkspace = firstNonBlank(System.getenv("FORGECORE_RUNNER_WORKSPACE"), task.workspacePath());
+ Path workspace = Path.of(overrideWorkspace).toAbsolutePath().normalize();
  Files.createDirectories(workspace);
  boolean deepSeek = "deepseek-harness".equals(providerKind);
- String defaultHome = deepSeek ? workspace.resolveSibling(workspace.getFileName() + "-dsh-home").toString() : "/tmp/forgecore-codex-home";
- Path privateHome = Path.of(System.getenv().getOrDefault(deepSeek ? "FORGECORE_DSH_HOME" : "FORGECORE_CODEX_HOME", defaultHome)).resolve(task.attemptId().toString()).normalize();
+ String homeRoot = System.getenv("FORGECORE_RUNNER_HOME_ROOT");
+ Path privateHome;
+ if (homeRoot != null && !homeRoot.isBlank()) {
+   privateHome = Path.of(homeRoot).resolve(task.attemptId().toString()).normalize();
+ } else {
+   String defaultHome = deepSeek ? workspace.resolveSibling(workspace.getFileName() + "-dsh-home").toString() : "/tmp/forgecore-codex-home";
+   privateHome = Path.of(System.getenv().getOrDefault(deepSeek ? "FORGECORE_DSH_HOME" : "FORGECORE_CODEX_HOME", defaultHome)).resolve(task.attemptId().toString()).normalize();
+ }
  Files.createDirectories(privateHome);
  AgentCliProvider provider = deepSeek ? new DeepSeekHarnessCliProvider(json) : new CodexCliProvider(json);
  String binary = System.getenv().getOrDefault(deepSeek ? "FORGECORE_DEEPSEEK_BINARY" : "FORGECORE_CODEX_BINARY", deepSeek ? "dsh" : "codex");
- Map<String,String> env = new LinkedHashMap<>();
+ Map<String,String> env = new LinkedHashMap<>(); env.put("HOME", privateHome.toString()); env.put("USERPROFILE", privateHome.toString());
  String apiKey;
  if (deepSeek) {
  String baseUrl = System.getenv("FORGECORE_DEEPSEEK_BASE_URL");

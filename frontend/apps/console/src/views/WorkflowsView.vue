@@ -6,6 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import FlowNode from '../components/FlowNode.vue'
 import FlowEdge from '../components/FlowEdge.vue'
+import StructuredDataEditor from '../components/StructuredDataEditor.vue'
 import { apiFetch } from '../services/api'
 
 interface ProjectRow { id: string; name: string; projectKey: string; defaultBranch: string }
@@ -17,7 +18,7 @@ interface AgentVersionOption { id: string; agentName: string; agentCode: string;
 interface RequirementRow { id: string; requirementKey: string; title: string; status: string }
 interface RunRow { id: string; workflowId?: string; workflowVersionId?: string; requirementId?: string; displayName: string; status: string; current_node_key?: string }
 interface RunNodeRow { nodeKey: string; status: string }
-interface TemplateRow { templateCode: string; name: string; description: string; category: string }
+interface TemplateRow { templateId?: string; versionId?: string; versionNo?: number; scope?: string; templateCode: string; name: string; description: string; category: string }
 interface FlowTag { text: string; warn?: boolean; mono?: boolean }
 interface FlowNodeData extends Record<string, unknown> {
   label: string
@@ -73,10 +74,39 @@ const validationReport = ref<ValidationReport | null>(null)
 const runForm = reactive({ requirementId: '', displayName: '' })
 const workflowForm = reactive({ projectId: '', workflowCode: '', name: '', category: 'product_delivery', description: '' })
 const templateForm = reactive({ projectId: '', templateCode: 'LOCAL-01', executorKind: 'codex', model: '', name: '' })
+const AGENT_ROLE_OPTIONS = [
+  { value: 'analysis', label: '需求分析' },
+  { value: 'design', label: '方案设计' },
+  { value: 'implementation', label: '编码实现' },
+  { value: 'review', label: '代码评审' },
+  { value: 'test', label: '测试验证' },
+]
+const ARTIFACT_TYPE_OPTIONS = [
+  'requirement_prd', 'product_page_spec', 'prototype_html', 'ui_design_system', 'ui_page_impl',
+  'architecture_md', 'database_schema_sql', 'openapi_yaml', 'erd_mermaid', 'development_tasks',
+  'test_report', 'delivery_report',
+]
+const APPROVAL_TYPE_OPTIONS = [
+  { value: 'business', label: '业务确认' },
+  { value: 'prd', label: 'PRD 评审' },
+  { value: 'prototype', label: '原型确认' },
+  { value: 'ui', label: 'UI 确认' },
+  { value: 'architecture', label: '架构评审' },
+  { value: 'quality', label: '质量门禁' },
+  { value: 'release', label: '发布确认' },
+  { value: 'exception', label: '异常处理' },
+]
+const KNOWN_NODE_CONFIG_KEYS = new Set([
+  'role', 'outputArtifactType', 'artifactKey', 'artifactName', 'checkCode',
+  'approvalCode', 'approvalType', 'command', 'prompt', 'taskPrompt',
+  'maxAttempts', 'joinRule', 'networkAccess', 'requiresAgentBinding',
+])
 const nodeForm = reactive({
   label: '', nodeType: 'AGENT', agentVersionId: '', timeoutSeconds: 900,
   maxAttempts: 1, joinRule: 'all_success', networkAccess: false,
-  command: '', nodePrompt: '', configText: '{}',
+  command: '', nodePrompt: '', role: 'implementation', outputArtifactType: '', artifactKey: '', artifactName: '',
+  checkCode: '', approvalCode: '', approvalType: 'business', requiresAgentBinding: false,
+  extraConfig: {} as Record<string, unknown>,
 })
 const edgeForm = reactive({ condition: '', label: '' })
 const historySnapshots = ref<string[]>([])
@@ -109,13 +139,12 @@ const paletteItems = [
   { type: 'SCRIPT', label: '脚本步骤', desc: '执行自定义命令', icon: 'terminal' },
   { type: 'GIT', label: 'Git 步骤', desc: '检查分支与工作区', icon: 'git' },
   { type: 'QUALITY_GATE', label: '质量门禁', desc: '汇总检查与阻断项', icon: 'shield' },
-  { type: 'CONDITION', label: '条件路由', desc: '按输出选择分支', icon: 'branch' },
   { type: 'START', label: '开始', desc: '流程入口', icon: 'play' },
   { type: 'END', label: '结束', icon: 'check', desc: '流程终点' },
 ]
 const nodeLabels: Record<string, string> = {
   AGENT: 'Agent', HUMAN_GATE: '人工确认', TEST: '测试验证', BUILD: '构建检查', SCRIPT: '脚本', GIT: 'Git 操作',
-  QUALITY_GATE: '质量门禁', CONDITION: '条件路由', START: '开始', END: '结束', PROMPT: '提示词',
+  QUALITY_GATE: '质量门禁', START: '开始', END: '结束', PROMPT: '提示词',
 }
 const statusLabels: Record<string, string> = {
   draft: '草稿', published: '已发布', deprecated: '已弃用', queued: '排队中', running: '运行中', waiting_approval: '待确认',
@@ -293,7 +322,6 @@ function defaultConfig(type: string) {
   if (kind === 'GIT') return { role: 'git', command: 'git status --short' }
   if (kind === 'SCRIPT') return { role: 'script', command: '' }
   if (kind === 'QUALITY_GATE') return { role: 'quality', checkCode: 'quality-gate' }
-  if (kind === 'CONDITION') return { expression: 'decision == "approved"' }
   return {}
 }
 
@@ -385,22 +413,50 @@ function decorateNode(node: StudioNode) {
   data.tags = tags.slice(0, 2)
 }
 
+function extraConfigFrom(config: Record<string, unknown> = {}) {
+  const extra: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(config)) {
+    if (!KNOWN_NODE_CONFIG_KEYS.has(key)) extra[key] = value
+  }
+  return extra
+}
+
 function syncNodeForm() {
   const node = selectedNode.value
   if (!node) return
   const data = node.data
+  const config = data.config ?? {}
   Object.assign(nodeForm, {
     label: data.label || node.id,
     nodeType: data.nodeType || 'AGENT',
     agentVersionId: data.agentVersionId || '',
     timeoutSeconds: data.timeoutSeconds ?? 900,
-    maxAttempts: Number(data.config?.maxAttempts ?? 1) || 1,
-    joinRule: String(data.config?.joinRule ?? 'all_success'),
-    networkAccess: Boolean(data.config?.networkAccess),
-    command: String(data.config?.command ?? ''),
-    nodePrompt: String(data.config?.prompt ?? data.config?.taskPrompt ?? ''),
-    configText: JSON.stringify(data.config ?? {}, null, 2),
+    maxAttempts: Number(config.maxAttempts ?? 1) || 1,
+    joinRule: String(config.joinRule ?? 'all_success'),
+    networkAccess: Boolean(config.networkAccess),
+    command: String(config.command ?? ''),
+    nodePrompt: String(config.prompt ?? config.taskPrompt ?? ''),
+    role: String(config.role ?? (data.nodeType === 'AGENT' ? 'implementation' : '')),
+    outputArtifactType: String(config.outputArtifactType ?? ''),
+    artifactKey: String(config.artifactKey ?? ''),
+    artifactName: String(config.artifactName ?? ''),
+    checkCode: String(config.checkCode ?? ''),
+    approvalCode: String(config.approvalCode ?? ''),
+    approvalType: String(config.approvalType ?? 'business'),
+    requiresAgentBinding: Boolean(config.requiresAgentBinding),
+    extraConfig: extraConfigFrom(config),
   })
+}
+
+function updateExtraConfig(value: Record<string, unknown>) {
+  nodeForm.extraConfig = value
+  applyNodeForm()
+}
+
+function applyNodeType() {
+  if (nodeForm.nodeType === 'AGENT' && !nodeForm.role.trim()) nodeForm.role = 'implementation'
+  if (nodeForm.nodeType === 'HUMAN_GATE' && !nodeForm.approvalCode.trim() && selectedNode.value) nodeForm.approvalCode = 'G' + String(nodeCounter).padStart(2, '0')
+  applyNodeForm()
 }
 
 function syncEdgeForm() {
@@ -413,29 +469,65 @@ function syncEdgeForm() {
 function applyNodeForm() {
   const node = selectedNode.value
   if (!node) return
-  let parsed: Record<string, unknown>
-  try {
-    parsed = JSON.parse(nodeForm.configText || '{}') as Record<string, unknown>
-  } catch {
-    error.value = '节点配置不是合法 JSON'
-    return
+  const kind = nodeForm.nodeType.toUpperCase()
+  const parsed: Record<string, unknown> = { ...(nodeForm.extraConfig ?? {}) }
+  const role = nodeForm.role.trim() || (kind === 'AGENT' ? 'implementation' : '')
+  if (role) parsed.role = role
+  else delete parsed.role
+
+  if (kind === 'AGENT') {
+    if (nodeForm.nodePrompt.trim()) parsed.prompt = nodeForm.nodePrompt.trim()
+    else delete parsed.prompt
+    parsed.networkAccess = Boolean(nodeForm.networkAccess)
+    if (nodeForm.requiresAgentBinding) parsed.requiresAgentBinding = true
+    else delete parsed.requiresAgentBinding
+    if (nodeForm.outputArtifactType) parsed.outputArtifactType = nodeForm.outputArtifactType
+    else delete parsed.outputArtifactType
+    if (nodeForm.artifactKey.trim()) parsed.artifactKey = nodeForm.artifactKey.trim()
+    else delete parsed.artifactKey
+    if (nodeForm.artifactName.trim()) parsed.artifactName = nodeForm.artifactName.trim()
+    else delete parsed.artifactName
+  } else {
+    delete parsed.prompt
+    delete parsed.networkAccess
+    delete parsed.requiresAgentBinding
+    delete parsed.outputArtifactType
+    delete parsed.artifactKey
+    delete parsed.artifactName
   }
-  if (nodeForm.command.trim()) parsed.command = nodeForm.command.trim()
-  else delete parsed.command
-  if (nodeForm.nodePrompt.trim()) parsed.prompt = nodeForm.nodePrompt.trim()
-  else delete parsed.prompt
+
+  if (['TEST', 'BUILD', 'SCRIPT', 'GIT'].includes(kind)) {
+    if (nodeForm.command.trim()) parsed.command = nodeForm.command.trim()
+    else delete parsed.command
+  } else {
+    delete parsed.command
+  }
+  if (['TEST', 'BUILD', 'QUALITY_GATE'].includes(kind)) {
+    if (nodeForm.checkCode.trim()) parsed.checkCode = nodeForm.checkCode.trim()
+    else delete parsed.checkCode
+  } else {
+    delete parsed.checkCode
+  }
+  if (kind === 'HUMAN_GATE') {
+    if (nodeForm.approvalCode.trim()) parsed.approvalCode = nodeForm.approvalCode.trim()
+    else delete parsed.approvalCode
+    if (nodeForm.approvalType.trim()) parsed.approvalType = nodeForm.approvalType.trim()
+    else delete parsed.approvalType
+  } else {
+    delete parsed.approvalCode
+    delete parsed.approvalType
+  }
+
   const attempts = Math.max(1, Number(nodeForm.maxAttempts) || 1)
   if (attempts > 1) parsed.maxAttempts = attempts
   else delete parsed.maxAttempts
-  if (nodeForm.nodeType === 'AGENT') parsed.networkAccess = Boolean(nodeForm.networkAccess)
-  else delete parsed.networkAccess
   if (nodeForm.joinRule && nodeForm.joinRule !== 'all_success') parsed.joinRule = nodeForm.joinRule
   else delete parsed.joinRule
-  nodeForm.configText = JSON.stringify(parsed, null, 2)
+
   node.data = {
     ...node.data,
     label: nodeForm.label.trim() || node.id,
-    nodeType: nodeForm.nodeType.toUpperCase(),
+    nodeType: kind,
     agentVersionId: nodeForm.agentVersionId,
     timeoutSeconds: Number(nodeForm.timeoutSeconds) || 900,
     config: parsed,
@@ -722,6 +814,25 @@ async function createWorkflow() {
   }
 }
 
+async function saveCurrentAsTemplate() {
+  if (!selectedWorkflowId.value || !selectedVersionId.value) {
+    error.value = '请先保存并选择一个流程版本'
+    return
+  }
+  error.value = ''
+  try {
+    saving.value = true
+    const result = await apiFetch<{ template: { name: string }; versionId: string }>('/api/v1/workflows/' + selectedWorkflowId.value + '/versions/' + selectedVersionId.value + '/save-as-template', {
+      method: 'POST',
+      body: JSON.stringify({ publish: true }),
+    })
+    notice.value = '已保存并发布为模板：' + (result.template?.name || '流程模板')
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '保存为模板失败'
+  } finally {
+    saving.value = false
+  }
+}
 function openTemplateModal() {
   Object.assign(templateForm, {
     projectId: selectedProjectId.value,
@@ -745,6 +856,7 @@ async function createFromTemplate() {
       body: JSON.stringify({
         projectId: templateForm.projectId,
         templateCode: templateForm.templateCode,
+        templateVersionId: templates.value.find((item) => item.templateCode === templateForm.templateCode)?.versionId || null,
         executorKind: templateForm.executorKind,
         model: templateForm.model || null,
         name: templateForm.name || null,
@@ -864,6 +976,7 @@ function agentVersionsForNode() {
         <span class="studio-saved"><AppIcon name="check" :size="14" />{{ dirty ? '有未保存变更' : '已保存' }}</span>
         <button class="fc-btn" :disabled="saving" @click="saveDraft"><AppIcon name="save" :size="14" />保存草稿</button>
         <button class="fc-btn primary" :disabled="saving" @click="publishWorkflow"><AppIcon name="arrowUp" :size="14" />发布版本</button>
+        <button class="fc-btn ghost" :disabled="saving || !selectedVersionId" @click="saveCurrentAsTemplate"><AppIcon name="copy" :size="14" />存为模板</button>
         <button class="fc-btn run" :disabled="saving" @click="openRunModal"><AppIcon name="play" :size="14" />运行流程</button>
       </div>
     </header>
@@ -879,7 +992,7 @@ function agentVersionsForNode() {
         </div>
         <div class="fd-pal-body">
           <template v-for="(item, index) in paletteItems" :key="item.type">
-            <div v-if="index === 0 || index === 8" class="fd-pal-group">{{ index === 0 ? '执行节点' : '控制节点' }}</div>
+            <div v-if="index === 0 || item.type === 'START'" class="fd-pal-group">{{ index === 0 ? '执行节点' : '控制节点' }}</div>
             <button class="fd-pal-item" :class="'t-' + item.type.toLowerCase()" :title="item.label + ' · ' + item.desc" @click="addPaletteNode(item.type)">
               <span class="fd-pal-tile"><AppIcon :name="item.icon" :size="16" /></span>
               <span v-if="!paletteCollapsed" class="fd-pal-copy"><b>{{ item.label }}</b><small>{{ item.desc }}</small></span>
@@ -950,7 +1063,7 @@ function agentVersionsForNode() {
           <div class="fd-inspector-body">
             <div class="fd-inspector-label">主配置</div>
             <div class="fc-field"><label>节点名称</label><input v-model="nodeForm.label" class="fc-input" @change="applyNodeForm" /></div>
-            <div class="fc-field"><label>节点类型</label><select v-model="nodeForm.nodeType" class="fc-select" @change="applyNodeForm"><option v-for="item in paletteItems" :key="item.type" :value="item.type">{{ item.label }}</option></select></div>
+            <div class="fc-field"><label>节点类型</label><select v-model="nodeForm.nodeType" class="fc-select" @change="applyNodeType"><option v-for="item in paletteItems" :key="item.type" :value="item.type">{{ item.label }}</option></select></div>
             <div v-if="nodeForm.nodeType === 'AGENT'" class="fc-field">
               <label>绑定 Agent 版本</label>
               <select v-model="nodeForm.agentVersionId" class="fc-select" @change="applyNodeForm">
@@ -968,21 +1081,66 @@ function agentVersionsForNode() {
               <div class="fc-field"><label>最多尝试次数</label><input v-model.number="nodeForm.maxAttempts" class="fc-input" type="number" min="1" max="9" @change="applyNodeForm" /><small>失败后按次数自动重试；超过后进入阻塞。</small></div>
               <div class="fc-field"><label>分支汇合规则</label><select v-model="nodeForm.joinRule" class="fc-select" @change="applyNodeForm"><option value="all_success">全部上游成功</option><option value="none_failed_min_one_success">至少一个上游成功</option></select></div>
             </div>
-            <label v-if="nodeForm.nodeType === 'AGENT'" class="fd-switch-row">
-              <input v-model="nodeForm.networkAccess" type="checkbox" @change="applyNodeForm" />
-              <span><b>允许 Agent CLI 访问网络</b><small>用于 npm install、本地服务、浏览器 E2E 和本地模型网关；关闭时仍可执行纯离线任务。</small></span>
-            </label>
-            <template v-if="['TEST','BUILD','SCRIPT','GIT'].includes(nodeForm.nodeType)">
-              <div class="fc-field"><label>执行命令</label><input v-model="nodeForm.command" class="fc-input" placeholder="npm test / npm run build / git status" @change="applyNodeForm" /><small>命令会在真实运行工作区中执行，输出和退出码写入运行证据。</small></div>
-            </template>
-            <template v-if="nodeForm.nodeType === 'HUMAN_GATE'">
-              <div class="fd-info-card"><AppIcon name="hand" :size="16" /><div><b>人工关口</b><small>运行会在这里等待审批；审批动作包括通过、补充信息、退回上游和拒绝。</small></div></div>
-            </template>
             <template v-if="nodeForm.nodeType === 'AGENT'">
+              <div class="fd-inspector-row">
+                <div class="fc-field">
+                  <label>Agent 角色</label>
+                  <select v-model="nodeForm.role" class="fc-select" @change="applyNodeForm">
+                    <option v-for="option in AGENT_ROLE_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
+                    <option v-if="nodeForm.role && !AGENT_ROLE_OPTIONS.some((option) => option.value === nodeForm.role)" :value="nodeForm.role">{{ nodeForm.role }}</option>
+                  </select>
+                </div>
+                <div class="fc-field">
+                  <label>产物类型（可选）</label>
+                  <select v-model="nodeForm.outputArtifactType" class="fc-select" @change="applyNodeForm">
+                    <option value="">不声明产物</option>
+                    <option v-for="item in ARTIFACT_TYPE_OPTIONS" :key="item" :value="item">{{ item }}</option>
+                    <option v-if="nodeForm.outputArtifactType && !ARTIFACT_TYPE_OPTIONS.includes(nodeForm.outputArtifactType)" :value="nodeForm.outputArtifactType">{{ nodeForm.outputArtifactType }}</option>
+                  </select>
+                </div>
+              </div>
+              <div v-if="nodeForm.outputArtifactType" class="fd-inspector-row">
+                <div class="fc-field"><label>产物标识</label><input v-model="nodeForm.artifactKey" class="fc-input" placeholder="例如 prd.main" @change="applyNodeForm" /></div>
+                <div class="fc-field"><label>产物名称</label><input v-model="nodeForm.artifactName" class="fc-input" placeholder="例如 需求分析 PRD" @change="applyNodeForm" /></div>
+              </div>
+              <label class="fd-switch-row">
+                <input v-model="nodeForm.networkAccess" type="checkbox" @change="applyNodeForm" />
+                <span><b>允许 Agent CLI 访问网络</b><small>用于 npm install、本地服务、浏览器 E2E 和本地模型网关；关闭时仍可执行纯离线任务。</small></span>
+              </label>
               <div class="fc-field"><label>节点附加提示词</label><textarea v-model="nodeForm.nodePrompt" class="fc-textarea" rows="3" placeholder="给这个节点补充具体交付要求，例如：必须包含 README、测试和本地构建" @change="applyNodeForm" /></div>
               <div class="fd-info-card"><AppIcon name="git" :size="16" /><div><b>真实交付</b><small>Agent 会直接在 Git 工作区修改真实文件；节点完成后自动提交并推送到本地仓库分支。</small></div></div>
             </template>
-            <div class="fc-field"><label>高级配置 JSON</label><textarea v-model="nodeForm.configText" class="fc-textarea fd-json" rows="7" @change="applyNodeForm" /><small>支持 outputArtifactType、artifactKey、checkCode、role 等扩展字段。</small></div>
+
+            <template v-if="['TEST','BUILD','SCRIPT','GIT'].includes(nodeForm.nodeType)">
+              <div class="fc-field"><label>执行命令</label><input v-model="nodeForm.command" class="fc-input" placeholder="npm test / npm run build / git status" @change="applyNodeForm" /><small>命令会在真实运行工作区中执行，输出和退出码写入运行证据。</small></div>
+            </template>
+            <div v-if="['TEST','BUILD','QUALITY_GATE'].includes(nodeForm.nodeType)" class="fc-field">
+              <label>检查项编码</label>
+              <input v-model="nodeForm.checkCode" class="fc-input" placeholder="例如 unit-tests / build / quality-gate" @change="applyNodeForm" />
+              <small>用于关联质量门禁规则和运行证据。</small>
+            </div>
+
+            <template v-if="nodeForm.nodeType === 'HUMAN_GATE'">
+              <div class="fd-inspector-row">
+                <div class="fc-field"><label>审批编码</label><input v-model="nodeForm.approvalCode" class="fc-input" placeholder="例如 G04" @change="applyNodeForm" /></div>
+                <div class="fc-field">
+                  <label>审批类型</label>
+                  <select v-model="nodeForm.approvalType" class="fc-select" @change="applyNodeForm">
+                    <option v-for="option in APPROVAL_TYPE_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
+                    <option v-if="nodeForm.approvalType && !APPROVAL_TYPE_OPTIONS.some((option) => option.value === nodeForm.approvalType)" :value="nodeForm.approvalType">{{ nodeForm.approvalType }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="fd-info-card"><AppIcon name="hand" :size="16" /><div><b>人工关口</b><small>运行会在这里等待审批；审批动作包括通过、补充信息、退回上游和拒绝。</small></div></div>
+            </template>
+
+            <div class="fc-field">
+              <label>扩展参数</label>
+              <div class="fd-extra-config">
+                <StructuredDataEditor :model-value="nodeForm.extraConfig" add-label="添加扩展参数" empty-text="没有额外扩展参数" @update:model-value="updateExtraConfig" />
+              </div>
+              <small>常用配置已经在上方表单中完成；这里只用于工作流扩展字段，不再需要手写 JSON。</small>
+            </div>
           </div>
         </template>
 
@@ -1188,7 +1346,7 @@ function agentVersionsForNode() {
 .fd-info-card > div { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .fd-info-card b { color: var(--fc-text-2); font-size: 11.5px; }
 .fd-info-card small { color: var(--fc-muted); font-size: 10.5px; line-height: 1.6; }
-.fd-json { font-family: var(--fc-mono); font-size: 11px; }
+.fd-extra-config { padding: 9px; border: 1px solid var(--fc-border); border-radius: 10px; background: var(--fc-surface-2); }
 .fd-inspector-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 28px 25px; text-align: center; color: var(--fc-muted); }
 .fd-empty-mark { width: 58px; height: 58px; display: grid; place-items: center; margin-bottom: 13px; border-radius: 17px; background: var(--fc-accent-soft); color: var(--fc-accent); }
 .fd-inspector-empty h3 { margin: 0 0 6px; color: var(--fc-text); font-size: 15px; }

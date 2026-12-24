@@ -1,5 +1,7 @@
 # ForgeCore 企业级 AI 研发流水线平台——产品需求规格说明书
 
+> **文档状态说明**：本文是产品目标与验收基线，保留 P0/P1/P2 范围，不逐条等同于当前实现。当前已实现能力、真实运行证据和外部待验收项以 `docs/implementation/Implementation_Status.md` 与 OpenAPI V1.5、Flyway V001–V011 为准。当前已支持 DAG 多出边并行分支、条件/汇合、节点重试与按节点重跑；显式 `PARALLEL/JOIN/LOOP/SUBFLOW/CONDITION/DEPLOY` 节点类型仍会由发布校验拒绝，不能按已实现理解。
+
 | 项目 | 内容 |
 |---|---|
 | 文档编号 | FC-PRD-001 |

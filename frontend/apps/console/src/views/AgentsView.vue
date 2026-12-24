@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
+import StructuredDataEditor from '../components/StructuredDataEditor.vue'
 import { apiFetch } from '../services/api'
 
 interface ProjectRow { id: string; name: string; projectKey: string }
@@ -29,9 +30,24 @@ const versionForm = reactive({
   modelConfigId: '',
   model: '',
   systemPrompt: '',
-  toolAllowlist: 'git,file,shell,test,artifact',
-  executionConfig: '{}',
+  toolAllowlist: ['git', 'file', 'shell', 'test', 'artifact'] as string[],
+  sandboxMode: 'workspace-write',
+  effort: '',
+  executionConfigExtra: {} as Record<string, unknown>,
 })
+
+const TOOL_OPTIONS = [
+  { value: 'git', label: 'Git' },
+  { value: 'file', label: '文件读写' },
+  { value: 'shell', label: '命令行' },
+  { value: 'test', label: '测试执行' },
+  { value: 'artifact', label: '产物生成' },
+  { value: 'http', label: 'HTTP 请求' },
+  { value: 'browser', label: '浏览器' },
+  { value: 'database_readonly', label: '只读数据库' },
+  { value: 'mcp', label: 'MCP 工具' },
+  { value: 'ci', label: 'CI 集成' },
+] as const
 
 const roleLabels: Record<string, string> = {
   product: '产品', analysis: '需求分析', architect: '架构', design: '方案设计', developer: '开发', implementation: '编码实现',
@@ -97,8 +113,10 @@ async function openVersions(agentId: string) {
       modelConfigId: '',
       model: '',
       systemPrompt: '你是真实软件交付 Agent。请在当前 Git 仓库中完成分配的任务，修改真实文件并运行验证，不要只输出计划。',
-      toolAllowlist: 'git,file,shell,test,artifact',
-      executionConfig: '{}',
+      toolAllowlist: ['git', 'file', 'shell', 'test', 'artifact'],
+      sandboxMode: 'workspace-write',
+      effort: '',
+      executionConfigExtra: {},
     })
     versionOpen.value = true
   } catch (e) {
@@ -109,15 +127,10 @@ async function openVersions(agentId: string) {
 async function createVersion() {
   if (!selectedAgentId.value) return
   error.value = ''
-  let config: Record<string, unknown> = {}
-  try {
-    config = JSON.parse(versionForm.executionConfig || '{}')
-  } catch {
-    error.value = '执行配置 JSON 格式错误'
-    return
-  }
+  const config: Record<string, unknown> = { ...versionForm.executionConfigExtra }
   config.cliKind = versionForm.cliKind
-  config.sandboxMode = config.sandboxMode ?? 'workspace-write'
+  config.sandboxMode = versionForm.sandboxMode || 'workspace-write'
+  if (versionForm.effort.trim()) config.effort = versionForm.effort.trim()
   if (versionForm.model.trim()) config.model = versionForm.model.trim()
   try {
     const created = await apiFetch<VersionRow>('/api/v1/agents/' + selectedAgentId.value + '/versions', {
@@ -128,7 +141,7 @@ async function createVersion() {
         systemPrompt: versionForm.systemPrompt,
         inputSchema: {},
         outputSchema: {},
-        toolAllowlist: versionForm.toolAllowlist.split(',').map((item) => item.trim()).filter(Boolean),
+        toolAllowlist: [...versionForm.toolAllowlist],
         knowledgeScope: {},
         executionConfig: config,
         budgetConfig: {},
@@ -250,10 +263,25 @@ async function copyText(value: string) {
         <div class="fc-form-grid">
           <div class="fc-field"><label>CLI 执行器</label><select v-model="versionForm.cliKind" class="fc-select"><option v-for="capability in capabilities" :key="capability.id" :value="capability.id">{{ capability.name }}</option></select></div>
           <div class="fc-field"><label>模型配置（可选）</label><select v-model="versionForm.modelConfigId" class="fc-select"><option value="">使用 CLI 默认模型</option><option v-for="model in models" :key="model.id" :value="model.id">{{ model.displayName }} ({{ model.modelCode }})</option></select></div>
+          <div class="fc-field"><label>工作区权限</label><select v-model="versionForm.sandboxMode" class="fc-select"><option value="workspace-write">读写工作区</option><option value="read-only">只读检查</option></select><small>读写模式允许 Agent 修改项目文件；只读模式适合分析或审查。</small></div>
+          <div class="fc-field"><label>推理强度（可选）</label><select v-model="versionForm.effort" class="fc-select"><option value="">由 CLI 决定</option><option value="low">low · 快速</option><option value="medium">medium · 均衡</option><option value="high">high · 深入</option><option value="xhigh">xhigh · 最深入</option></select></div>
           <div class="fc-field"><label>模型覆盖（可选）</label><input v-model="versionForm.model" class="fc-input" placeholder="例如 gpt-5.2-codex / deepseek-chat" /></div>
-          <div class="fc-field"><label>工具白名单</label><input v-model="versionForm.toolAllowlist" class="fc-input" placeholder="git,file,shell,test,artifact" /></div>
+          <div class="fc-field span-2">
+            <label>工具白名单</label>
+            <div class="agent-tool-grid">
+              <label v-for="tool in TOOL_OPTIONS" :key="tool.value" class="agent-tool-option">
+                <input v-model="versionForm.toolAllowlist" type="checkbox" :value="tool.value" />
+                <span>{{ tool.label }}</span>
+              </label>
+            </div>
+            <small>仅允许 Agent 使用已勾选的工具；未授权工具会被后端拒绝。</small>
+          </div>
           <div class="fc-field span-2"><label>系统提示词</label><textarea v-model="versionForm.systemPrompt" class="fc-textarea" rows="5" /></div>
-          <div class="fc-field span-2"><label>执行配置 JSON</label><textarea v-model="versionForm.executionConfig" class="fc-textarea" rows="3" placeholder='{"sandboxMode":"workspace-write"}' /></div>
+          <div class="fc-field span-2">
+            <label>执行器扩展参数</label>
+            <StructuredDataEditor v-model="versionForm.executionConfigExtra" add-label="添加扩展参数" empty-text="没有额外执行参数" />
+            <small>常用执行参数已在上方表单中配置；这里只用于添加可选扩展字段，不需要手写 JSON。</small>
+          </div>
         </div>
         <div class="version-create-actions"><button class="fc-btn primary" @click="createVersion"><AppIcon name="plus" :size="14" />创建草稿版本</button></div>
       </div>
@@ -322,5 +350,9 @@ async function copyText(value: string) {
 .version-id span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .version-copy small { color: var(--fc-muted); font-size: 10px; }
 .version-actions { display: flex; gap: 6px; flex: none; }
-@media (max-width: 900px) { .agent-capabilities { grid-template-columns: 1fr; } }
+.agent-tool-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 3px 0 4px; }
+.agent-tool-option { display: flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 9px; border: 1px solid var(--fc-border); border-radius: 8px; background: var(--fc-surface-2); color: var(--fc-text-2); font-size: 11px; cursor: pointer; }
+.agent-tool-option:has(input:checked) { border-color: color-mix(in srgb, var(--fc-accent) 40%, var(--fc-border)); background: var(--fc-accent-soft); color: var(--fc-accent); }
+.agent-tool-option input { accent-color: var(--fc-accent); }
+@media (max-width: 900px) { .agent-capabilities { grid-template-columns: 1fr; } .agent-tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

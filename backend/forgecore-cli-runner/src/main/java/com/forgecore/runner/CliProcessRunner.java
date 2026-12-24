@@ -10,7 +10,7 @@ public final class CliProcessRunner {
     long started = System.nanoTime();
     ProcessBuilder pb = new ProcessBuilder(command.argv());
     if (command.workingDirectory() != null) pb.directory(command.workingDirectory().toFile());
-    pb.environment().putAll(command.environment());
+    ProcessEnvironment.sanitize(pb, System.getenv(), command.environment());
     Process process = pb.start();
     StringBuilder stderr = new StringBuilder();
     try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {

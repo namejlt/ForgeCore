@@ -26,6 +26,7 @@ public final class WorkflowGraphValidator {
       incoming.computeIfAbsent(edge.toKey(), k -> new LinkedHashSet<>()).add(edge.fromKey());
     }
     for (WorkflowNode node : nodes.values()) {
+      if (!WorkflowSemantics.isSupportedNodeType(node.type())) issues.add(error("UNSUPPORTED_NODE_TYPE", "Node type is not implemented by the runtime: " + node.type() + " at " + node.key()));
       if (node.type() == NodeType.AGENT && node.agentVersionId() == null) issues.add(error("AGENT_VERSION_REQUIRED", "Agent node " + node.key() + " must bind an agent version"));
       if (node.timeoutSeconds() != null && node.timeoutSeconds() <= 0) issues.add(error("INVALID_TIMEOUT", "Timeout must be positive at " + node.key()));
       if (node.maxTokens() != null && node.maxTokens() <= 0) issues.add(error("INVALID_BUDGET", "Token budget must be positive at " + node.key()));
@@ -34,8 +35,8 @@ public final class WorkflowGraphValidator {
         Integer attempts = intValue(maxAttemptsValue);
         if (attempts == null || attempts < 1 || attempts > 9) issues.add(error("INVALID_MAX_ATTEMPTS", "Max attempts must be between 1 and 9 at " + node.key()));
       }
-      String joinRule = node.config().get("joinRule") == null ? "all_success" : String.valueOf(node.config().get("joinRule"));
-      if (!Set.of("all_success", "none_failed_min_one_success").contains(joinRule)) issues.add(error("INVALID_JOIN_RULE", "Unsupported join rule at " + node.key() + ": " + joinRule));
+      String joinRule = node.config().get("joinRule") == null ? WorkflowSemantics.JOIN_ALL_SUCCESS : String.valueOf(node.config().get("joinRule"));
+      if (!Set.of(WorkflowSemantics.JOIN_ALL_SUCCESS, WorkflowSemantics.JOIN_NONE_FAILED_MIN_ONE_SUCCESS).contains(joinRule)) issues.add(error("INVALID_JOIN_RULE", "Unsupported join rule at " + node.key() + ": " + joinRule));
       List<WorkflowEdge> incomingEdges = graph.edges().stream().filter(edge -> Objects.equals(edge.toKey(), node.key())).toList();
       boolean conditionalJoin = incomingEdges.size() > 1 && incomingEdges.stream().anyMatch(edge -> edge.condition() != null && !edge.condition().isBlank());
       if (conditionalJoin && "all_success".equals(joinRule)) issues.add(warning("CONDITIONAL_JOIN_ALL_SUCCESS", "Node " + node.key() + " joins conditional branches with all_success; unselected branches will skip it. Choose none_failed_min_one_success when any successful upstream should continue."));
